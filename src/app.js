@@ -708,6 +708,7 @@ function renderInspector() {
   ${levelChips(n)}${ctx}
   <h4>Dimensioni</h4><div class="grid3">${pKeys.map(k => numF(n.type === 'box' && k === 'r' ? 'Raccordo tutto' : PL[k] || k, 'p.' + k, n.p[k], k === 'n' || k === 'seg' ? 1 : k.startsWith('s') && n.type === 'mesh' ? 0.05 : 0.5)).join('')}</div>
   <h4>Posizione centro (mm)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'pos.' + i, n.pos[i])).join('')}</div>
+  <div class="row" style="align-items:flex-end;margin-top:6px"><div class="fld" style="width:110px"><label>Passo frecce mm</label><input type="number" inputmode="decimal" step="0.1" min="0.01" data-k="step" value="${S.step}"></div><p class="hint" style="flex:1;margin:0 0 4px">${esc(keyLabel(KEYS.map['n-l']?.[0]))} ${esc(keyLabel(KEYS.map['n-r']?.[0]))} ${esc(keyLabel(KEYS.map['n-u']?.[0]))} ${esc(keyLabel(KEYS.map['n-d']?.[0]))} spostano in X/Y secondo la vista, ${esc(keyLabel(KEYS.map['n-zu']?.[0]))}/${esc(keyLabel(KEYS.map['n-zd']?.[0]))} in Z.</p></div>
   <h4>Rotazione (gradi)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'rot.' + i, n.rot[i], 15)).join('')}</div>
   <div class="fld" style="margin-top:10px"><label>Nome</label><input data-k="name" value="${esc(n.name)}" style="font-size:16px"></div>
   <label class="chk"><input type="checkbox" data-k="hole" ${n.hole ? 'checked' : ''}> Foro (viene sottratto dal pezzo)</label>
@@ -717,9 +718,15 @@ function renderInspector() {
   <h4>Dividi in due</h4>
   <div class="grid3"><div class="fld"><label>Taglio lungo</label><select id="sAx">${['auto', 'x', 'y', 'z'].map(a => `<option value="${a}" ${store.get('f3sax', 'auto') === a ? 'selected' : ''}>${a === 'auto' ? 'Lato lungo' : a.toUpperCase()}</option>`).join('')}</select></div>${numF('Dal centro mm', 'split.at', store.get('f3sat', 0))}${numF('Distanza mm', 'split.gap', store.get('f3sgap', 2))}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-act="split">Dividi</button></div>
-  <h4>Serie</h4>
-  <div class="grid3">${numF('Copie', 'arr.n', store.get('f3arrN', 3), 1)}${numF('Passo X', 'arr.x', store.get('f3arrX', 20))}${numF('Passo Y', 'arr.y', store.get('f3arrY', 0))}</div>
-  <div class="row" style="margin-top:6px"><button class="btn sm" data-act="arr-lin">Serie lineare</button><button class="btn sm" data-act="arr-circ">Serie circolare (attorno a Z)</button></div>`;
+  <h4>Serie lineare</h4>
+  <div class="grid3">${numF('Copie totali', 'arr.n', store.get('f3arrN', 3), 1)}${numF('Passo X', 'arr.x', store.get('f3arrX', 20))}${numF('Passo Y', 'arr.y', store.get('f3arrY', 0))}</div>
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-act="arr-lin">Crea serie lineare</button></div>
+  <h4>Serie circolare attorno a Z</h4>
+  <div class="grid3">${numF(store.get('f3cirKeep', true) ? 'Copie attorno' : 'Elementi totali', 'cir.n', store.get('f3cirN', 6), 1)}${numF('Distanza dal centro mm', 'cir.r', store.get('f3cirR', 30))}${numF('Angolo iniziale °', 'cir.a', store.get('f3cirA', 0), 15)}</div>
+  <label class="chk"><input type="checkbox" id="cirKeep" ${store.get('f3cirKeep', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Pezzo al centro, copie attorno</label>
+  <label class="chk"><input type="checkbox" id="cirRot" ${store.get('f3cirRot', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Ruota le copie seguendo il cerchio</label>
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-act="arr-circ">Crea serie circolare</button></div>
+  <p class="hint">${store.get('f3cirKeep', true) ? 'Il pezzo selezionato resta dov\'è; le copie si dispongono attorno a lui alla distanza indicata (misurata da centro a centro).' : 'Il pezzo selezionato è il primo elemento della corona: il centro del cerchio sta alla distanza indicata, nella direzione opposta all\'angolo iniziale.'}</p>`;
 }
 function renderInspectorSoft() {
   const n = node(S.sel); if (!n) return;
@@ -728,8 +735,9 @@ function renderInspectorSoft() {
 function changed() {
   sync(); renderInspector(); renderStats(); scheduleCSG();
   $('#bUndo').disabled = !S.undo.length; $('#bRedo').disabled = !S.redo.length;
-  store.set('f3proj', { n: S.nodes.filter(n => n.type !== 'mesh'), name: $('#pname').value });
+  store.set('f3proj', { n: S.nodes.filter(n => n.type !== 'mesh'), name: $('#pname').value, pid: S.pid, t: Date.now() });
   $('#sampleNote').style.display = S.isSample ? '' : 'none';
+  scheduleSave();
 }
 
 /* ============ azioni sul modello ============ */
@@ -784,12 +792,28 @@ function mirrorCopy(n, axis) {
   return m;
 }
 function cloneNode(n, name) { const m = structuredClone(n); m.id = uid(); m.name = name; delete m.g; return m; }
-function arrayLinear(n, count, dx, dy) { const out = []; for (let k = 1; k < count; k++) { const m = cloneNode(n, n.name + ' ' + (k + 1)); m.pos = [r2(n.pos[0] + dx * k), r2(n.pos[1] + dy * k), n.pos[2]]; out.push(m); } return out; }
-function arrayCirc(n, count) {
-  const out = []; const b = modelBox(); const cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2;
-  for (let k = 1; k < count; k++) { const a = 2 * Math.PI * k / count, dx = n.pos[0] - cx, dy = n.pos[1] - cy; const m = cloneNode(n, n.name + ' ' + (k + 1));
-    m.pos = [r2(cx + dx * Math.cos(a) - dy * Math.sin(a)), r2(cy + dx * Math.sin(a) + dy * Math.cos(a)), n.pos[2]]; m.rot[2] = r2(m.rot[2] + 360 * k / count); out.push(m); }
+/* copia di un corpo o di un pezzo intero, trasformata da M (matrice mondo): le copie di un pezzo restano unite tra loro */
+function copyGroup(ms, M, suffix) {
+  const g2 = ms.length > 1 ? 'p' + uid().slice(1) : null;
+  return ms.map(x => { const m = cloneNode(x, x.name + suffix); if (g2) m.g = g2; setFromMatrix(m, M.clone().multiply(matOf(x))); return m; });
+}
+function arrayLinear(n, count, dx, dy) { const ms = groupOf(n), out = []; for (let k = 1; k < count; k++) out.push(...copyGroup(ms, new THREE.Matrix4().makeTranslation(dx * k, dy * k, 0), ' ' + (k + 1))); return out; }
+/* serie circolare attorno a Z. keep: il pezzo resta al centro e «count» copie gli stanno attorno a distanza R;
+   altrimenti il pezzo è il primo elemento di una corona di «count» elementi il cui centro sta a distanza R da lui. */
+function arrayCirc(n, count, R, a0, keep, rotate) {
+  const ms = groupOf(n), c = modelBox(true, ms).getCenter(V3()); c.z = 0; const out = [], A0 = a0 * D2R;
+  const ctr = keep ? c : c.clone().sub(V3(R * Math.cos(A0), R * Math.sin(A0), 0));
+  for (let k = keep ? 0 : 1; k < count; k++) {
+    const a = A0 + 2 * Math.PI * k / count, t = ctr.clone().add(V3(R * Math.cos(a), R * Math.sin(a), 0));
+    const M = new THREE.Matrix4().makeTranslation(t.x, t.y, 0).multiply(new THREE.Matrix4().makeRotationZ(rotate ? a - A0 : 0)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, 0));
+    out.push(...copyGroup(ms, M, ' ' + (k + 1)));
+  }
   return out;
+}
+function duplicateSel() {
+  const n = node(S.sel); if (!n) { toast('Seleziona prima cosa duplicare'); return; }
+  const ms = groupOf(n), w = modelBox(true, ms), copies = copyGroup(ms, new THREE.Matrix4().makeTranslation(r2(w.max.x - w.min.x + 5), 0, 0), ' copia');
+  commit(() => { S.nodes.push(...copies); clearSel(); S.sel = copies[ms.indexOf(n)].id; });
 }
 function deleteSel() { const n = node(S.sel); if (n) commit(() => { unjoin(n); S.nodes = S.nodes.filter(x => x !== n); clearSel(); }); }
 function joinInto(list, target) { const g = target.g || ('p' + uid().slice(1)); target.g = g; list.forEach(x => x.g = g); }
@@ -922,6 +946,7 @@ $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
   if (t.id === 'sAx') { store.set('f3sax', t.value); return; }
   if (t.id === 'fitLock') { store.set('f3lock', t.checked); return; }
+  if (t.id === 'cirKeep' || t.id === 'cirRot') { store.set(t.id === 'cirKeep' ? 'f3cirKeep' : 'f3cirRot', t.checked); renderInspector(); return; }
   if (t.id === 'erv') { store.set('f3er', parseFloat(t.value) || 1); return; }
   const k = t.dataset.k; if (!k) return;
   if (k.startsWith('fit.')) {
@@ -933,6 +958,8 @@ $('#insp').addEventListener('change', e => {
   if (k === 'split.at') { store.set('f3sat', parseFloat(t.value) || 0); return; }
   if (k === 'split.gap') { store.set('f3sgap', Math.max(0, parseFloat(t.value) || 0)); return; }
   if (k.startsWith('arr.')) { store.set({ n: 'f3arrN', x: 'f3arrX', y: 'f3arrY' }[k[4]], parseFloat(t.value) || 0); return; }
+  if (k.startsWith('cir.')) { store.set({ n: 'f3cirN', r: 'f3cirR', a: 'f3cirA' }[k[4]], parseFloat(t.value) || 0); return; }
+  if (k === 'step') { setStep(parseFloat(t.value)); return; }
   const n = node(S.sel); if (!n) return;
   commit(() => {
     if (k === 'name') n.name = t.value.slice(0, 40) || n.name;
@@ -975,14 +1002,14 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'join') startMode({ kind: 'join', id: n.id });
   else if (a === 'editsk') { S.skEditReq = n.id; setTool('sketch'); }
   else if (a === 'unjoin') commit(() => { unjoin(n); S.level = 'body'; });
-  else if (a === 'dup') { const ms = groupOf(n); const w = modelBox(true, ms); const dx = r2(w.max.x - w.min.x + 5); const g2 = ms.length > 1 ? 'p' + uid().slice(1) : null;
-    const copies = ms.map(x => { const m = cloneNode(x, x.name + ' copia'); m.pos[0] = r2(m.pos[0] + dx); if (g2) m.g = g2; return m; });
-    commit(() => { S.nodes.push(...copies); clearSel(); S.sel = copies[ms.indexOf(n)].id; }); }
+  else if (a === 'dup') duplicateSel();
   else if (a === 'mir-x' || a === 'mir-y') { const m = mirrorCopy(n, a.slice(-1)); commit(() => S.nodes.push(m)); }
   else if (a === 'drop') commit(() => dropNodes(groupOf(n)));
   else if (a === 'del') deleteSel();
   else if (a === 'arr-lin') commit(() => S.nodes.push(...arrayLinear(n, Math.max(2, store.get('f3arrN', 3)), store.get('f3arrX', 20), store.get('f3arrY', 0))));
-  else if (a === 'arr-circ') commit(() => S.nodes.push(...arrayCirc(n, Math.max(2, store.get('f3arrN', 3)))));
+  else if (a === 'arr-circ') { const keep = store.get('f3cirKeep', true), N = Math.max(keep ? 1 : 2, Math.round(store.get('f3cirN', 6)));
+    commit(() => S.nodes.push(...arrayCirc(n, N, store.get('f3cirR', 30), store.get('f3cirA', 0), keep, store.get('f3cirRot', true))));
+    toast(keep ? `${N} copie attorno al pezzo, a ${fmt(store.get('f3cirR', 30))} mm dal centro` : `Corona di ${N} elementi di raggio ${fmt(store.get('f3cirR', 30))} mm`); }
 });
 function setLevel(n, lv) {
   if (lv === 'face') { S.face = S.face && S.face !== 'sides' ? S.face : S.lastFace; S.edges = []; }
@@ -1016,7 +1043,7 @@ $('#tools').addEventListener('click', e => {
 const skGroup = new THREE.Group(), skHover = new THREE.Group(); helpers.add(skGroup, skHover);
 const GROUND = { o: V3(0, 0, 0), u: V3(1, 0, 0), v: V3(0, 1, 0), n: V3(0, 0, 1), label: 'sul piano di stampa' };
 let SK = GROUND, skSnapPts = [], skDrag = null;
-const SKD = { pts: [], closed: false, sel: -1, hist: [], edit: null, host: null, pick: false };
+const SKD = { pts: [], closed: false, sel: -1, hist: [], edit: null, host: null, pick: false, cal: null };
 const skOpt = { mode: 'line', h: 10, dir: 'out', op: 'new', shape: 'rect', a: 30, b: 20, n: 6, ...store.get('f3sk', {}) };
 const saveSkOpt = () => store.set('f3sk', { mode: skOpt.mode, h: skOpt.h, shape: skOpt.shape, a: skOpt.a, b: skOpt.b, n: skOpt.n });
 const skW = (x, y, lift = 0.1) => SK.o.clone().addScaledVector(SK.u, x).addScaledVector(SK.v, y).addScaledVector(SK.n, lift);
@@ -1077,7 +1104,7 @@ function setPlane(P, host) {
 function startSketch() {
   const ed = node(S.skEditReq); S.skEditReq = null;
   const host = ed ? null : node(S.sel);
-  Object.assign(SKD, { pts: [], closed: false, sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false });
+  Object.assign(SKD, { pts: [], closed: false, sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false, cal: null });
   if (ed) { setPlane(planeFromNode(ed), null); SKD.pts = structuredClone(ed.sk); SKD.closed = true; skOpt.h = ed.p.h; skOpt.dir = 'out'; skOpt.op = ed.hole ? 'cut' : 'new'; }
   else if (host && PLANAR(S.face)) setPlane(planeFromFace(host, S.face), host);
   else { setPlane(GROUND, null); if (host && S.face) toast('Per disegnare su un pezzo scegli una faccia piana: ora disegni sul piano di stampa', 3500); }
@@ -1106,7 +1133,7 @@ function skChanged(panel = true) { drawSketch(); if (panel) renderInspector(); }
 function drawSketch() {
   clearGroup(skGroup); invalidate();
   const N = SKD.pts.length;
-  $('#skInfo').textContent = SKD.pick ? 'Tocca una faccia piana di un pezzo' : (N ? `${N} punti${SKD.closed ? ' · chiuso' : N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'curve' ? 'Clic e trascina per una curva' : 'Clic per aggiungere punti') + ' · ' + SK.label;
+  $('#skInfo').textContent = SKD.cal && SKD.cal.length < 2 ? 'Tocca due punti sulla foto per calibrare la scala' : SKD.pick ? 'Tocca una faccia piana di un pezzo' : (N ? `${N} punti${SKD.closed ? ' · chiuso' : N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'curve' ? 'Clic e trascina per una curva' : 'Clic per aggiungere punti') + ' · ' + SK.label;
   document.querySelectorAll('[data-skm]').forEach(b => b.classList.toggle('on', b.dataset.skm === skOpt.mode));
   if (S.tool !== 'sketch') return;
   if (SK !== GROUND) {
@@ -1116,9 +1143,11 @@ function drawSketch() {
     skGroup.add(new THREE.LineSegments(g, M.grid));
   }
   const r0 = camDist() * 0.0035; skSnapPts.forEach(q => skGroup.add(marker(skW(q[0], q[1]), r0, M.orange, 997)));
+  const line = (pts, mat, loop) => { const g = new THREE.BufferGeometry().setFromPoints(pts.map(p => skW(p[0], p[1], 0.15))); const l = new (loop ? THREE.LineLoop : THREE.Line)(g, mat); l.renderOrder = 998; return l; };
+  const rm = refMesh(); if (rm) skGroup.add(rm);
+  if (SKD.cal) { SKD.cal.forEach(q => skGroup.add(marker(skW(q[0], q[1], 0.25), r0 * 2, M.orange))); if (SKD.cal.length === 2) skGroup.add(line(SKD.cal, M.lineOrange)); }
   if (!N) return;
   const poly = skPoly();
-  const line = (pts, mat, loop) => { const g = new THREE.BufferGeometry().setFromPoints(pts.map(p => skW(p[0], p[1], 0.15))); const l = new (loop ? THREE.LineLoop : THREE.Line)(g, mat); l.renderOrder = 998; return l; };
   skGroup.add(line(poly, SK_MATS.path, SKD.closed));
   const rr = camDist() * 0.006;
   SKD.pts.forEach((q, i) => {
@@ -1132,6 +1161,51 @@ function drawSketch() {
     g.applyMatrix4(new THREE.Matrix4().makeBasis(SK.u, SK.v, SK.n).setPosition(SK.o.clone().addScaledVector(SK.n, z0)));
     const m = new THREE.Mesh(g, skOpt.op === 'cut' ? SK_MATS.cut : SK_MATS.add); m.renderOrder = 3; skGroup.add(m);
   }
+}
+/* foto di riferimento (velina): S.ref = { img (dataURL), w larghezza mm, x, y centro sul piano, rot °, op opacità, on }
+   si vede solo durante lo schizzo, sul piano corrente; è salvata nel progetto della scrivania */
+let refTex = null;
+function refMesh() {
+  const R = S.ref; if (!R || !R.on) return null;
+  if (!refTex || refTex.src !== R.img) {
+    if (refTex) { refTex.tex.dispose(); refTex.mat.dispose(); }
+    const img = new Image(), tex = new THREE.Texture(img); tex.colorSpace = THREE.SRGBColorSpace;
+    const cur = refTex = { src: R.img, tex, mat: new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide }), ok: false };
+    img.onload = () => { tex.needsUpdate = true; cur.ok = true; if (S.tool === 'sketch') drawSketch(); }; img.src = R.img;
+  }
+  if (!refTex.ok) return null;
+  const im = refTex.tex.image, g = new THREE.PlaneGeometry(R.w, R.w * im.height / im.width).rotateZ(R.rot * D2R).translate(R.x, R.y, 0.03);
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(SK.u, SK.v, SK.n).setPosition(SK.o));
+  refTex.mat.opacity = R.op; const m = new THREE.Mesh(g, refTex.mat); m.renderOrder = 1; return m;
+}
+async function loadRefImage(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  try {
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const s = Math.min(1, 2048 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
+function refChanged(panel) { drawSketch(); if (panel) renderInspector(); scheduleSave(); }
+function refPanel(fld) {
+  const R = S.ref, file = t => `<label class="btn sm" style="display:inline-flex;align-items:center;cursor:pointer">${t}<input type="file" id="refFile" accept="image/*" hidden></label>`;
+  if (!R) return `<h4>Foto di riferimento (velina)</h4><div class="row">${file('Carica foto…')}</div><p class="hint">Metti una foto sotto lo schizzo e ricalca la forma con rette e curve. Poi calibra la scala toccando due punti di cui conosci la distanza.</p>`;
+  const cal = SKD.cal, dist = cal?.length === 2 ? len2(sub2(cal[1], cal[0])) : 0;
+  const calHtml = !cal ? '' : `<div class="card"><b>Calibra la scala</b>${cal.length < 2 ? `<span style="font-size:12.5px">Tocca ${cal.length ? 'il secondo' : 'il primo'} punto sulla foto (es. le estremità di un righello o di un lato di misura nota).</span>`
+    : `<span style="font-size:12.5px">Distanza sulla foto: ${fmt(dist)} mm</span><div class="row" style="align-items:flex-end;margin-top:6px"><div class="fld" style="width:120px"><label>Distanza reale mm</label><input type="number" id="refD" step="0.1" inputmode="decimal" value="${r2(dist)}"></div><button class="btn sm pri" data-skact="calok">Applica</button></div>`}
+    <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="calno">Annulla calibrazione</button></div></div>`;
+  return `<h4>Foto di riferimento (velina)</h4>
+  <div class="grid3">${fld('Larghezza mm', 'refW', R.w)}${fld('Centro X', 'refX', R.x)}${fld('Centro Y', 'refY', R.y)}</div>
+  <div class="grid2" style="margin-top:6px">${fld('Rotazione °', 'refR', R.rot, 5)}<div class="fld"><label>Opacità</label><input type="range" id="refO" min="10" max="100" step="5" value="${Math.round(R.op * 100)}"></div></div>
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="refon">${R.on ? 'Nascondi' : 'Mostra'}</button><button class="btn sm" data-skact="cal" ${R.on ? '' : 'disabled'}>Calibra con 2 punti</button>${file('Sostituisci…')}<button class="btn sm red" data-skact="refdel">Togli foto</button></div>${calHtml}`;
+}
+let skNudgeT = 0;
+function skNudge(dir) {   // frecce nello schizzo: spostano il punto selezionato, o tutto il disegno
+  if (dir === 'zu' || dir === 'zd' || !SKD.pts.length) return;
+  const [a, b] = screenAxis(dir, SK.u, SK.v), d = [a * S.step, b * S.step];
+  const now = Date.now(); if (now - skNudgeT > 1000) skPush(); skNudgeT = now;
+  (SKD.sel >= 0 ? [SKD.pts[SKD.sel]] : SKD.pts).forEach(q => q.p = add2(q.p, d).map(r2));
+  skChanged();
 }
 /* intervallo lungo la normale del piano occupato dal solido */
 function skSpan(forCut = skOpt.op === 'cut') {
@@ -1181,7 +1255,7 @@ function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva
 
 /* interazione: premi su un punto/maniglia = trascina; in modalità Curva premi nel vuoto = nuovo punto con maniglie */
 function skPointerDown(e) {
-  if (SKD.pick || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
+  if (SKD.cal || SKD.pick || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
   const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, x: e.clientX, y: e.clientY, moved: false, snap: JSON.stringify({ pts: SKD.pts, closed: SKD.closed }) }; return true; }
@@ -1229,6 +1303,7 @@ function skPointerUp(e) {
   skChanged();
 }
 function sketchTap(e) {
+  if (SKD.cal) { if (SKD.cal.length < 2) { const q = skPlanePt(e); if (q) { SKD.cal.push(q.map(r2)); skChanged(); } } return; }
   if (SKD.pick || e.ctrlKey || e.metaKey) {   // scegli la faccia su cui disegnare
     const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
     const n = h && node(h.object.userData.id), fid = n && faceFromHit(n, h);
@@ -1314,6 +1389,7 @@ function renderSketchPanel(el) {
   <div class="grid3"><div class="fld"><label>Forma</label><select id="skShape">${Object.entries(SHAPES).map(([k, v]) => `<option value="${k}" ${k === skOpt.shape ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
    ${fld(sh[1], 'skSA', skOpt.a)}${sh[2] ? fld(sh[2], 'skSB', skOpt.b) : sh[3] ? fld(sh[3], 'skSN', skOpt.n, 1) : ''}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="shape">Inserisci ${esc(sh[0].toLowerCase())}</button></div>
+  ${refPanel(fld)}
   <h4>Solido 3D</h4>
   <div class="grid2">${fld('Altezza mm', 'skH', skOpt.h)}<div class="fld"><label>Direzione</label>${segBtns('dir', [['out', 'Fuori'], ['in', 'Dentro'], ['sym', '↕']])}</div></div>
   <div class="fld" style="margin-top:8px"><label>Operazione</label>${segBtns('op', [['new', 'Nuovo corpo'], ['cut', 'Foro / scasso'], ...SKD.host ? [['join', 'Unisci al pezzo']] : []])}</div>
@@ -1322,8 +1398,16 @@ function renderSketchPanel(el) {
 }
 function sketchPanelChange(t) {
   const v = parseFloat(t.value);
+  if (t.id === 'refFile') {
+    const f = t.files[0]; if (!f) return;
+    loadRefImage(f).then(img => { const o = S.ref || { w: 100, x: 0, y: 0, rot: 0, op: 0.5 }; S.ref = { ...o, img, on: true }; refChanged(true); toast('Foto caricata: ricalca la forma, poi «Calibra con 2 punti» per la scala', 4000); })
+      .catch(() => toast('Foto non leggibile: usa JPG o PNG', 4000));
+    return;
+  }
+  if (t.id === 'refO' && S.ref) { S.ref.op = v / 100; refChanged(); return; }
+  if (['refW', 'refX', 'refY', 'refR'].includes(t.id) && S.ref) { if (!isFinite(v) || (t.id === 'refW' && v <= 0)) return; S.ref[{ refW: 'w', refX: 'x', refY: 'y', refR: 'rot' }[t.id]] = r2(v); refChanged(); return; }
   if (t.id === 'skShape') { skOpt.shape = t.value; saveSkOpt(); renderInspector(); return; }
-  if (!isFinite(v)) return;
+  if (t.id === 'refD' || !isFinite(v)) return;   // refD si legge con «Applica»: ridisegnare qui farebbe perdere il clic
   if (['skX', 'skY', 'skL', 'skA'].includes(t.id)) { store.set('f3' + t.id, v); return; }
   if (t.id === 'skSA') skOpt.a = Math.max(0.2, v); else if (t.id === 'skSB') skOpt.b = Math.max(0.2, v); else if (t.id === 'skSN') skOpt.n = Math.max(3, Math.round(v));
   else if (t.id === 'skH') { skOpt.h = Math.max(0.2, v); drawSketch(); }
@@ -1345,7 +1429,17 @@ function sketchPanelClick(t) {
   else if (a === 'shape') skShape(skOpt.shape, skOpt.a, skOpt.b, skOpt.n, [val('skX'), val('skY')]);
   else if (a === 'finish') finishSketch();
   else if (a === 'undo') skUndo();
+  else if (a === 'refon') { S.ref.on = !S.ref.on; SKD.cal = null; refChanged(true); }
+  else if (a === 'refdel') { S.ref = null; SKD.cal = null; refChanged(true); }
+  else if (a === 'cal') { SKD.cal = []; skChanged(); toast('Tocca due punti sulla foto di cui conosci la distanza'); }
+  else if (a === 'calno') { SKD.cal = null; skChanged(); }
+  else if (a === 'calok') {
+    const [p1, p2] = SKD.cal, d = len2(sub2(p2, p1)), real = val('refD'), R = S.ref; if (!(d > 0.01 && real > 0)) return;
+    const k = real / d; R.w = r2(R.w * k); R.x = r2(p1[0] + (R.x - p1[0]) * k); R.y = r2(p1[1] + (R.y - p1[1]) * k);   // scala attorno al primo punto
+    SKD.cal = null; refChanged(true); toast(`Scala calibrata: la foto è larga ${fmt(R.w)} mm`);
+  }
 }
+$('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref && S.tool === 'sketch') { S.ref.op = e.target.value / 100; drawSketch(); } });
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.skm) { skOpt.mode = b.dataset.skm; saveSkOpt(); skChanged(); }
@@ -1541,22 +1635,114 @@ $('#bUndo').onclick = () => { if (!S.undo.length) return; S.redo.push(snapshot()
 $('#bRedo').onclick = () => { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); };
 function syncPreviewBtn() { $('#bPrev').classList.toggle('on', S.preview); }
 $('#bPrev').onclick = () => { S.preview = !S.preview; syncPreviewBtn(); if (!S.preview) $('#prevbar').classList.remove('on'); if (S.preview) { S.face = null; S.edges = []; endMode(); if (S.tool !== 'select' && S.tool !== 'measure') setTool('select'); } changed(); toast(S.preview ? 'Anteprima: risultato finale con i fori sottratti' : 'Modifica'); };
+/* ============ tasti rapidi configurabili ============
+   KEYS.map = { azione: [tasto principale, tasto alternativo] }, tasti come «Ctrl+Shift+D», «ArrowLeft», «Numpad7». */
+const KEYLAB = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Delete: 'Canc', Backspace: '⌫', PageUp: 'PagSu', PageDown: 'PagGiù', Enter: 'Invio', Space: 'Spazio', Home: 'Inizio', End: 'Fine', Insert: 'Ins', NumpadAdd: 'Tn +', NumpadSubtract: 'Tn −', NumpadDecimal: 'Tn ,', NumpadEnter: 'Tn Invio', NumpadMultiply: 'Tn *', NumpadDivide: 'Tn /' };
+const keyLabel = s => s ? s.split('+').map(p => KEYLAB[p] || p.replace(/^Numpad(\d)$/, 'Tn $1')).join('+') : '—';
+function keyName(e) {
+  let k = e.code?.startsWith('Numpad') ? e.code : /^Digit\d$/.test(e.code || '') ? e.code.slice(5) : e.key;   // cifre per posizione: Maiusc+1 resta «Shift+1» su ogni tastiera
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(k)) return null;
+  if (k === ' ') k = 'Space'; if (k.length === 1) k = k.toUpperCase();
+  const shiftable = /^[A-Z0-9]$/.test(k) || k.length > 1;   // per i simboli (?, +…) Maiusc fa già parte del carattere
+  return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey && shiftable ? 'Shift+' : '') + k;
+}
+const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
+const ACTIONS = [
+  ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')],
+    ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()]]],
+  ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
+    ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
+  ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
+    ['hole', 'Foro sì/no', () => { const n = node(S.sel); if (n) commit(() => n.hole = !n.hole); }], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['fix', 'Correggi imperfezioni', fixImperfections],
+    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind]]],
+  ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
+  ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
+  ['App', [['desk', 'Scrivania dei progetti', () => openDesk()], ['keys', 'Tasti rapidi', () => openKeys()], ['help', 'Guida', () => $('#bHelp').click()]]]
+];
+const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
+const COMMON = { 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
+  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'] };
+const PRESETS = {
+  predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
+    fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], desk: ['D'], keys: ['K'], help: ['?'] }],
+  left: ['Mano sinistra (tutto vicino a Q W E R)', { ...COMMON, select: ['Q'], move: ['W'], rotate: ['E'], sketch: ['R'], measure: ['T'], preview: ['Z'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['G'], edgeKind: ['C'],
+    fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], 'a-box': ['Shift+1'], 'a-cylinder': ['Shift+2'], 'a-tube': ['Shift+3'], 'a-sphere': ['Shift+4'], desk: ['Shift+D'], keys: ['K'], help: ['?'] }],
+  numpad: ['Tastierino numerico per viste e spostamenti', { ...COMMON, 'n-l': ['Numpad4', 'ArrowLeft'], 'n-r': ['Numpad6', 'ArrowRight'], 'n-u': ['Numpad8', 'ArrowUp'], 'n-d': ['Numpad2', 'ArrowDown'], 'n-zu': ['NumpadAdd', 'PageUp'], 'n-zd': ['NumpadSubtract', 'PageDown'],
+    select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
+    fit: ['NumpadDecimal', 'F'], 'v-iso': ['Numpad5'], 'v-top': ['Numpad7'], 'v-front': ['Numpad1'], 'v-right': ['Numpad3'], desk: ['D'], keys: ['K'], help: ['?'] }]
+};
+const presetMap = id => Object.fromEntries(Object.keys(ACT).map(a => [a, [...(PRESETS[id][1][a] || [])]]));
+const KEYS = (() => { const s = store.get('f3keys', null); return s && s.map ? { preset: s.preset, map: { ...presetMap('predef'), ...s.map } } : { preset: 'predef', map: presetMap('predef') }; })();
+const saveKeys = () => store.set('f3keys', KEYS);
+const keyAct = name => name && Object.keys(KEYS.map).find(a => KEYS.map[a].includes(name));
+
+/* passo delle frecce */
+S.step = store.get('f3step', 1);
+function setStep(v, say) { if (!(v > 0)) return; S.step = Math.min(1000, Math.max(0.01, r2(v) || 0.01)); store.set('f3step', S.step); document.querySelectorAll('[data-k="step"],#keyStep').forEach(i => { if (document.activeElement !== i) i.value = S.step; }); if (say) toast(`Passo frecce: ${fmt(S.step)} mm`); }
+/* direzione sullo schermo → asse del piano (U,V) più allineato, col segno giusto */
+function screenAxis(dir, U, V) {
+  const q = camera.quaternion, w = V3(dir === 'l' || dir === 'r' ? 1 : 0, dir === 'u' || dir === 'd' ? 1 : 0, 0).applyQuaternion(q);
+  let a = w.dot(U), b = w.dot(V);
+  if (Math.hypot(a, b) < 0.3) { const f = orbit.target.clone().sub(camera.position).normalize(); a = f.dot(U); b = f.dot(V); }   // vista di lato: «su» = in profondità
+  const s = dir === 'l' || dir === 'd' ? -1 : 1;
+  return Math.abs(a) >= Math.abs(b) ? [s * (Math.sign(a) || 1), 0] : [0, s * (Math.sign(b) || 1)];
+}
+let nudgeT = 0, nudgeLblT = 0;
+function nudge(dir) {
+  if (S.tool === 'sketch') { skNudge(dir); return; }
+  const n = node(S.sel); if (!n || S.preview) { toast('Seleziona prima un oggetto da spostare'); return; }
+  const d = dir === 'zu' ? [0, 0, 1] : dir === 'zd' ? [0, 0, -1] : [...screenAxis(dir, V3(1, 0, 0), V3(0, 1, 0)), 0];
+  const now = Date.now(); if (now - nudgeT > 1000) pushUndo(); nudgeT = now;   // pressioni ravvicinate = un solo passo di annulla
+  const ms = groupOf(n); ms.forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i] * S.step)));
+  changed();
+  const c = modelBox(true, ms).getCenter(V3()); labels.drag = { at: c, text: `${'XYZ'[d.findIndex(v => v)]} ${d.find(v => v) > 0 ? '+' : '−'}${fmt(S.step)} mm → X ${fmt(n.pos[0])} · Y ${fmt(n.pos[1])} · Z ${fmt(n.pos[2])}` };
+  clearTimeout(nudgeLblT); nudgeLblT = setTimeout(() => { labels.drag = null; invalidate(); }, 1200); invalidate();
+}
+
+/* finestra dei tasti rapidi */
+function openKeys() { renderKeys(); $('#mKeys').classList.add('on'); }
+function renderKeys() {
+  $('#keyPreset').innerHTML = Object.entries(PRESETS).map(([k, [l]]) => `<option value="${k}" ${KEYS.preset === k ? 'selected' : ''}>${esc(l)}</option>`).join('') + (KEYS.preset === 'custom' ? '<option value="custom" selected>Personalizzato</option>' : '');
+  $('#keyStep').value = S.step;
+  $('#keyList').innerHTML = ACTIONS.map(([g, l]) => `<h4>${esc(g)}</h4>` + l.map(([id, label]) => `<div class="krow"><span>${esc(label)}</span>${[0, 1].map(sl => {
+    const k = KEYS.map[id][sl], cap = S.keyCap && S.keyCap.id === id && S.keyCap.slot === sl;
+    return `<span class="kb"><button class="key ${cap ? 'cap' : ''}" data-ka="${id}" data-slot="${sl}" title="${sl ? 'Tasto alternativo' : 'Tasto'}: clic e premi il nuovo tasto">${cap ? 'Premi…' : esc(keyLabel(k))}</button>${k && !cap ? `<button class="kx" data-kx="${id}" data-slot="${sl}" title="Togli">×</button>` : ''}</span>`;
+  }).join('')}</div>`).join('')).join('');
+}
+$('#mKeys').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.ka) { S.keyCap = { id: b.dataset.ka, slot: +b.dataset.slot }; renderKeys(); }
+  else if (b.dataset.kx) { KEYS.map[b.dataset.kx][+b.dataset.slot] = undefined; KEYS.map[b.dataset.kx] = KEYS.map[b.dataset.kx].filter(Boolean); KEYS.preset = 'custom'; saveKeys(); renderKeys(); }
+  else if (b.id === 'keyReset') { const p = KEYS.preset in PRESETS ? KEYS.preset : 'predef'; KEYS.preset = p; KEYS.map = presetMap(p); saveKeys(); renderKeys(); toast('Tasti ripristinati: ' + PRESETS[p][0]); }
+});
+$('#keyPreset').addEventListener('change', e => { if (!(e.target.value in PRESETS)) return; KEYS.preset = e.target.value; KEYS.map = presetMap(KEYS.preset); saveKeys(); renderKeys(); toast('Preset: ' + PRESETS[KEYS.preset][0]); });
+$('#keyStep').addEventListener('change', e => setStep(parseFloat(e.target.value)));
+// cattura del nuovo tasto (prima di ogni altro gestore)
 addEventListener('keydown', e => {
-  if (e.target.matches('input,select,textarea')) return;
-  const k = e.key.toLowerCase();
+  if (!S.keyCap) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.key === 'Escape') { S.keyCap = null; renderKeys(); return; }
+  const name = keyName(e); if (!name) return;
+  const { id, slot } = S.keyCap; S.keyCap = null;
+  for (const a in KEYS.map) if (a !== id && KEYS.map[a].includes(name)) { KEYS.map[a] = KEYS.map[a].filter(x => x !== name); toast(`${keyLabel(name)} tolto da «${ACT[a].label}»`); }
+  const cur = KEYS.map[id].filter(x => x !== name); cur[Math.min(slot, cur.length)] = name; KEYS.map[id] = cur.filter(Boolean).slice(0, 2);
+  KEYS.preset = 'custom'; saveKeys(); renderKeys();
+}, true);
+
+addEventListener('keydown', e => {
+  if (S.keyCap || e.target.matches('input,select,textarea')) return;
+  if (document.querySelector('.modal.on')) { if (e.key === 'Escape') closeModals(); return; }
+  const k = e.key.toLowerCase(), act = keyAct(keyName(e));
   if (S.tool === 'sketch') {
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); skUndo(); return; }
     if (k === 'enter') { finishSketch(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); skDeletePoint(); return; }
-    if (k === 'l' || k === 'b') { skOpt.mode = k === 'l' ? 'line' : 'curve'; saveSkOpt(); skChanged(); return; }
-    if (k === 'escape' && (SKD.pick || SKD.sel >= 0)) { SKD.pick = false; SKD.sel = -1; skChanged(); return; }
+    if (!e.ctrlKey && !e.metaKey && (k === 'l' || k === 'b')) { skOpt.mode = k === 'l' ? 'line' : 'curve'; saveSkOpt(); skChanged(); return; }
+    if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.cal)) { SKD.pick = false; SKD.sel = -1; SKD.cal = null; skChanged(); return; }
   }
-  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? $('#bRedo').click() : $('#bUndo').click(); }
-  else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); $('#bRedo').click(); }
-  else if ((k === 'delete' || k === 'backspace') && S.sel) deleteSel();
-  else if (k === 'escape') { endMode(); setTool('select'); clearSel(); changed(); }
-  else if (k === 'c' && !e.ctrlKey && !e.metaKey && toggleEdgeKind()) {}
-  else if (k === 'g') setTool('move'); else if (k === 'r') setTool('rotate'); else if (k === 'f') setView('fit');
+  if (k === 'escape') { endMode(); setTool('select'); clearSel(); changed(); return; }
+  if (!act) return;
+  e.preventDefault(); ACT[act].run();
 });
 $('#pname').addEventListener('change', () => changed());
 
@@ -1610,8 +1796,9 @@ $('#fStl').onclick = async () => {
 $('#fSave').onclick = () => saveFile(safeName() + '.json', JSON.stringify({ app: 'Forma3D', v: 2, name: $('#pname').value, nodes: S.nodes.filter(n => n.type !== 'mesh') }, null, 1));
 $('#fOpen').onchange = async e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
-  try { const o = JSON.parse(await f.text()); const ns = sanitize(o.nodes || o.n); if (!ns.length) throw 0; commit(() => { S.nodes = ns; $('#pname').value = String(o.name || f.name.replace(/\.json$/i, '')).slice(0, 60); clearSel(); S.isSample = false; }); closeModals(); setView('iso'); }
-  catch { toast('File di progetto non valido'); }
+  let ns, o; try { o = JSON.parse(await f.text()); ns = sanitize(o.nodes || o.n); } catch { ns = []; }
+  if (!ns.length) { toast('File di progetto non valido'); return; }
+  await newProject(ns, String(o.name || f.name.replace(/\.json$/i, '')).slice(0, 60)); toast('Progetto importato sulla scrivania');
 };
 $('#fImp').onchange = async e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
@@ -1621,8 +1808,10 @@ $('#fImp').onchange = async e => {
     const mid = uid(); meshStore[mid] = { geo: g }; addBody('mesh', { mid, name: f.name.replace(/\.stl$/i, '').slice(0, 40) }); closeModals(); setView('fit');
   } catch { toast('STL non leggibile'); }
 };
-$('#fNew').onclick = () => { commit(() => { S.nodes = []; clearSel(); $('#pname').value = 'Nuovo pezzo'; S.isSample = false; }); closeModals(); };
-$('#fEx').onclick = () => { commit(() => { S.nodes = sampleModel(); clearSel(); $('#pname').value = 'Staffa di prova'; S.isSample = true; }); closeModals(); setView('iso'); };
+$('#fNew').onclick = () => newProject();
+$('#fEx').onclick = () => newProject(sampleModel(), 'Staffa di prova', true);
+$('#fDesk').onclick = () => { closeModals(); openDesk(); };
+$('#fKeys').onclick = () => { closeModals(); openKeys(); };
 function bedInputs() { $('#bedX').value = S.bed.x; $('#bedY').value = S.bed.y; $('#bedZ').value = S.bed.z; $('#snap').value = S.snap; $('#dens').value = S.dens; }
 ['bedX', 'bedY', 'bedZ', 'snap', 'dens'].forEach(id => $('#' + id).addEventListener('change', () => {
   S.bed = { x: +$('#bedX').value || 220, y: +$('#bedY').value || 220, z: +$('#bedZ').value || 250 }; S.snap = Math.max(0, +$('#snap').value || 0); S.dens = +$('#dens').value || 1.24;
@@ -1633,6 +1822,132 @@ $('#bMenu').onclick = () => { bedInputs(); $('#dlNote').textContent = downloads 
 $('#bHelp').onclick = () => $('#mHelp').classList.add('on');
 document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-close]')) closeModals(); }));
 
+/* ============ scrivania: tutti i progetti, salvati nel browser ============
+   Record: { id, name, nodes, updated, thumb (jpeg dataURL), meshes { mid: Float32Array posizioni STL }, ref (foto velina) }.
+   IndexedDB; se non c'è (alcune viste incorporate) ripiego su localStorage, senza STL. */
+const Desk = (() => {
+  let dbp = null, mode = null;
+  const idb = () => dbp ||= new Promise((res, rej) => {
+    try { const r = indexedDB.open('forma3d', 1); r.onupgradeneeded = () => r.result.createObjectStore('proj', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('bloccato')); }
+    catch (e) { rej(e); }
+  });
+  const req = (rw, fn) => idb().then(db => new Promise((res, rej) => { const t = db.transaction('proj', rw ? 'readwrite' : 'readonly'), r = fn(t.objectStore('proj')); t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }));
+  const lsAll = () => { try { return JSON.parse(localStorage.getItem('f3desk') || '{}'); } catch { return {}; } };
+  const lsSet = all => localStorage.setItem('f3desk', JSON.stringify(all));   // può lanciare (memoria piena)
+  const use = async () => mode ||= await idb().then(() => 'idb', () => 'ls');
+  return {
+    get mode() { return mode; },
+    async all() { return (await use()) === 'idb' ? req(false, s => s.getAll()) : Object.values(lsAll()); },
+    async get(id) { return (await use()) === 'idb' ? req(false, s => s.get(id)) : lsAll()[id]; },
+    async put(o) {
+      if ((await use()) === 'idb') return req(true, s => s.put(o));
+      const all = lsAll(); all[o.id] = { ...o, meshes: {} };
+      try { lsSet(all); } catch { all[o.id] = { ...o, meshes: {}, ref: null }; lsSet(all); }
+    },
+    async del(id) { if ((await use()) === 'idb') return req(true, s => s.delete(id)); const all = lsAll(); delete all[id]; lsSet(all); }
+  };
+})();
+const newPid = () => 'P' + Date.now().toString(36) + uid().slice(1);
+
+/* miniatura: vista isometrica del modello, senza aiuti */
+const thumbCam = new THREE.PerspectiveCamera(35, 1, 0.5, 20000); thumbCam.up.set(0, 0, 1);
+function thumbnail() {
+  try {
+    const b = modelBox(true), src = renderer.domElement; if (!src.width || !src.height) return null;
+    const c = b.isEmpty() ? V3(0, 0, 10) : b.getCenter(V3()), r = b.isEmpty() ? 60 : Math.max(20, b.getSize(V3()).length() * 0.62);
+    thumbCam.aspect = src.width / src.height; thumbCam.updateProjectionMatrix();
+    const fit = Math.max(1, 1.6 / thumbCam.aspect);
+    thumbCam.position.copy(c).add(V3(0.55, -0.75, 0.55).normalize().multiplyScalar(r / Math.tan(17.5 * D2R) * fit)); thumbCam.lookAt(c);
+    const vis = [helpers.visible, tc.visible]; helpers.visible = tc.visible = false;
+    renderer.render(scene, thumbCam); helpers.visible = vis[0]; tc.visible = vis[1];
+    const cv = document.createElement('canvas'); cv.width = 320; cv.height = 200; const x = cv.getContext('2d');
+    x.fillStyle = '#e6e9ed'; x.fillRect(0, 0, 320, 200);
+    const s = Math.max(320 / src.width, 200 / src.height); x.drawImage(src, (320 - src.width * s) / 2, (200 - src.height * s) / 2, src.width * s, src.height * s);
+    invalidate(); return cv.toDataURL('image/jpeg', 0.72);
+  } catch { return null; }
+}
+
+/* salvataggio automatico del progetto aperto */
+let saveT = 0, saveWarned = false, thumbAt = 0, thumbPid = null, lastThumb = null;
+function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(() => saveNow(false), 1200); }
+let deskReady = false;
+async function saveNow(fresh = true) {
+  clearTimeout(saveT); if (!S.pid || !deskReady) return;
+  if (fresh || thumbPid !== S.pid || Date.now() - thumbAt > 8000) { lastThumb = thumbnail(); thumbAt = Date.now(); thumbPid = S.pid; }   // la miniatura costa un render: non a ogni modifica
+  const meshes = {}; S.nodes.forEach(n => { if (n.type === 'mesh' && meshStore[n.mid]) meshes[n.mid] = meshStore[n.mid].geo.attributes.position.array; });
+  try { await Desk.put({ id: S.pid, name: $('#pname').value || 'Senza nome', nodes: structuredClone(S.nodes), updated: Date.now(), thumb: lastThumb, meshes, ref: S.ref, sample: !!S.isSample }); }
+  catch (e) { console.warn('salvataggio scrivania', e); if (!saveWarned) { saveWarned = true; toast('Non riesco a salvare sulla scrivania (memoria del browser piena?). Esporta il progetto in .json per sicurezza.', 6000); } }
+}
+addEventListener('pagehide', () => saveNow());
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+
+function loadRecord(rec, keepView) {
+  if (S.tool !== 'select') setTool('select');
+  for (const [mid, pos] of Object.entries(rec.meshes || {})) if (!meshStore[mid] && pos?.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos instanceof Float32Array ? pos : new Float32Array(pos), 3));
+    g.computeVertexNormals(); g.computeBoundingBox(); meshStore[mid] = { geo: g };
+  }
+  S.pid = rec.id; store.set('f3cur', rec.id);
+  S.nodes = sanitize(rec.nodes); S.ref = rec.ref || null; $('#pname').value = rec.name || 'Senza nome';
+  S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = !!rec.sample;
+  changed(); if (!keepView) setView('iso');
+}
+async function openProject(id) {
+  if (id === S.pid) { closeModals(); return; }
+  await saveNow(); const rec = await Desk.get(id).catch(() => null);
+  if (!rec) { toast('Progetto non trovato'); return; }
+  loadRecord(rec); closeModals(); toast('Aperto: ' + rec.name);
+}
+async function newProject(nodes = [], name = 'Nuovo progetto', sample = false) {
+  await saveNow();
+  if (S.tool !== 'select') setTool('select');
+  S.pid = newPid(); store.set('f3cur', S.pid);
+  S.nodes = nodes; S.ref = null; $('#pname').value = name; S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = sample;
+  changed(); setView('iso'); await saveNow(); closeModals();
+}
+
+/* finestra Scrivania */
+const deskDate = t => new Date(t).toLocaleString('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+let deskDelArm = null;
+async function openDesk() { await saveNow(); $('#mDesk').classList.add('on'); renderDesk(); }
+async function renderDesk() {
+  const list = (await Desk.all().catch(() => [])).sort((a, b) => b.updated - a.updated);
+  const q = $('#deskQ').value.trim().toLowerCase(), shown = list.filter(p => !q || String(p.name).toLowerCase().includes(q));
+  $('#deskGrid').innerHTML = `<button class="pc new" data-dnew="1"><span class="plus">+</span><b>Nuovo progetto</b><small>vuoto</small></button>` +
+    shown.map(p => `<div class="pc ${p.id === S.pid ? 'cur' : ''}" data-did="${esc(p.id)}">
+      <button class="pth" data-dopen="${esc(p.id)}" title="Apri">${p.thumb ? `<img src="${esc(p.thumb)}" alt="">` : '<span class="nothumb">Nessuna anteprima</span>'}${p.id === S.pid ? '<em>Aperto</em>' : ''}</button>
+      <div class="pin"><b class="pn" title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(deskDate(p.updated))} · ${(p.nodes || []).filter(n => !n.cut).length} corpi${p.ref ? ' · foto' : ''}</small></div>
+      <div class="pa"><button class="btn sm" data-dren="${esc(p.id)}">Rinomina</button><button class="btn sm" data-ddup="${esc(p.id)}">Duplica</button><button class="btn sm red ${deskDelArm === p.id ? 'arm' : ''}" data-ddel="${esc(p.id)}">${deskDelArm === p.id ? 'Conferma' : 'Elimina'}</button></div></div>`).join('');
+  $('#deskNote').textContent = `${list.length} ${list.length === 1 ? 'progetto' : 'progetti'} · salvati automaticamente in questo browser${Desk.mode === 'ls' ? ' (memoria ridotta: gli STL importati non vengono conservati)' : ''}. Per un backup o per spostarli su un altro dispositivo usa File → Esporta progetto (.json).`;
+}
+$('#deskQ').addEventListener('input', renderDesk);
+$('#mDesk').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.dnew) { newProject(); return; }
+  if (b.dataset.dsample) { newProject(sampleModel(), 'Staffa di prova', true); return; }
+  if (b.dataset.dopen) { openProject(b.dataset.dopen); return; }
+  if (b.dataset.dren) {
+    const card = b.closest('.pc'), nm = card.querySelector('.pn'), id = b.dataset.dren;
+    const inp = document.createElement('input'); inp.className = 'txt'; inp.value = nm.textContent; inp.maxLength = 60; nm.replaceWith(inp); inp.focus(); inp.select();
+    const done = async () => { const v = inp.value.trim(); if (v) { if (id === S.pid) { $('#pname').value = v; changed(); await saveNow(); } else { const r = await Desk.get(id); if (r) { r.name = v; await Desk.put(r); } } } renderDesk(); };
+    inp.addEventListener('keydown', k => { if (k.key === 'Enter') inp.blur(); if (k.key === 'Escape') { inp.value = ''; inp.blur(); } });
+    inp.addEventListener('blur', done, { once: true }); return;
+  }
+  if (b.dataset.ddup) { const r = await Desk.get(b.dataset.ddup); if (r) { await Desk.put({ ...r, id: newPid(), name: r.name + ' (copia)', updated: Date.now() }); renderDesk(); toast('Progetto duplicato'); } return; }
+  if (b.dataset.ddel) {
+    const id = b.dataset.ddel;
+    if (deskDelArm !== id) { deskDelArm = id; renderDesk(); setTimeout(() => { if (deskDelArm === id) { deskDelArm = null; if ($('#mDesk').classList.contains('on')) renderDesk(); } }, 4000); return; }
+    deskDelArm = null; await Desk.del(id);
+    if (id === S.pid) {   // ho eliminato quello aperto: apro il più recente, o un progetto nuovo
+      S.pid = null; const rest = (await Desk.all()).sort((a, b) => b.updated - a.updated);
+      if (rest.length) loadRecord(rest[0]); else await newProject();
+      $('#mDesk').classList.add('on');
+    }
+    renderDesk(); toast('Progetto eliminato');
+  }
+});
+$('#bDesk').onclick = openDesk;
+
 /* ============ validazione modello ============ */
 const EDGE_ID = /^([vtb]\d{1,3}|top|bot|to|ti|bo|bi)$/;
 function sanitize(list) {
@@ -1640,7 +1955,8 @@ function sanitize(list) {
   const out = [], seen = new Set();
   for (const r of list.slice(0, 200)) {
     if (!r || !DEF[r.type]) continue;
-    if (r.type === 'mesh' && !S.nodes.find(n => n.id === r.id && n.type === 'mesh')) continue;
+    const mid = r.type === 'mesh' ? (meshStore[r.mid] ? r.mid : S.nodes.find(n => n.id === r.id && n.type === 'mesh')?.mid) : null;
+    if (r.type === 'mesh' && !mid) continue;
     const p = {}; for (const k in DEF[r.type].p) { let v = fin(Number(r.p?.[k]), DEF[r.type].p[k]); const zeroOk = k === 'r2' || (k === 'r' && r.type === 'box'); p[k] = r2(Math.min(5000, Math.max(zeroOk ? 0 : 0.05, v))); }
     if (r.type === 'box' && r.p?.r == null) p.r = 0;
     if (r.type === 'tube') p.ri = Math.min(p.ri, p.ro - 0.1);
@@ -1655,7 +1971,7 @@ function sanitize(list) {
     if (r.type === 'extrude') { let pts = (Array.isArray(r.pts) ? r.pts : []).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, 400).map(q => [r2(+q[0]), r2(+q[1])]); if (pts.length < 3) continue; if (polyArea(pts) < 0) { pts = pts.reverse(); delete n.mods; } n.pts = pts;
       const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
       if (Array.isArray(r.sk) && r.sk.length >= 3 && r.sk.length <= 200) { const sk = r.sk.map(q => { const o = { p: pair(q?.p) }; for (const h of ['i', 'o']) { const v = pair(q?.[h]); if (v && (v[0] || v[1])) o[h] = v; } return o; }); if (sk.every(q => q.p)) n.sk = sk; } }
-    if (r.type === 'mesh') n.mid = S.nodes.find(x => x.id === r.id).mid;
+    if (r.type === 'mesh') n.mid = mid;
     out.push(n);
   }
   const cnt = {}; out.forEach(n => { if (n.g) cnt[n.g] = (cnt[n.g] || 0) + 1; }); out.forEach(n => { if (n.g && cnt[n.g] < 2) delete n.g; });
@@ -1783,8 +2099,19 @@ function sampleModel() {
   ];
 }
 const saved = store.get('f3proj', null);
+S.pid = store.get('f3cur', null) || saved?.pid || null;
 if (saved && Array.isArray(saved.n) && saved.n.length) { saved.n.forEach(x => { if (x && x.g === 'staffa') delete x.g; }); S.nodes = sanitize(saved.n); $('#pname').value = saved.name || 'Pezzo'; S.isSample = false; }
 else { S.nodes = sampleModel(); S.isSample = true; }
 if (narrow.matches) $('#insp').classList.add('min');
 changed(); setView('iso');
+/* la scrivania: riprendo il progetto aperto (con STL e foto, che stanno solo lì); la prima volta ci salvo quello corrente */
+(async () => {
+  const rec = S.pid ? await Desk.get(S.pid).catch(() => null) : null;
+  deskReady = true;
+  if (!rec) { if (!S.pid) { S.pid = newPid(); store.set('f3cur', S.pid); } await saveNow(); return; }
+  const cur = S.undo.length ? store.get('f3proj', null) : saved;   // se l'utente ha già cominciato a lavorare, tengo le sue modifiche
+  if (cur && cur.pid === rec.id && cur.t > rec.updated)             // la copia veloce è più recente: le aggiungo solo gli STL
+    rec.nodes = [...cur.n, ...(rec.nodes || []).filter(n => n.type === 'mesh')], rec.name = cur.name;
+  loadRecord(rec, true);
+})();
 if (!store.get('f3seen3', false)) { store.set('f3seen3', true); setTimeout(() => toast('Clic = corpo · Ctrl+clic = faccia · punta uno spigolo per selezionarlo', 6000), 800); }

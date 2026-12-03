@@ -52,6 +52,7 @@ button{cursor:pointer}
  <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 20h18M12 3v11M8 10l4 4 4-4"/><rect x="7" y="15" width="10" height="3" rx="1"/></symbol>
  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20L16 8M14 6l4 4M18 3v3M16.5 4.5h3M21 9v2M20 10h2M10 3v2M9 4h2"/></symbol>
  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.2 8.2L20 20M8.2 15.8L20 4"/></symbol>
+ <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="7.5" height="7" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="3" y="14" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="14" width="7.5" height="6" rx="1.5"/></symbol>
  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 1-1 1.7M12 17h.01"/></symbol>
 </svg>
 
@@ -77,6 +78,7 @@ button{cursor:pointer}
 <div id="app">
  <header class="top">
   <div class="brand"><b>F</b><span class="hide-s">Forma3D</span></div>
+  <button class="ib" id="bDesk" title="Scrivania: tutti i progetti"><svg class="ic"><use href="#i-desk"/></svg><span class="hide-s">Scrivania</span></button>
   <input id="pname" value="Staffa di prova" aria-label="Nome progetto">
   <div class="sp"></div>
   <button class="ib" id="bUndo" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
@@ -110,6 +112,7 @@ button{cursor:pointer}
  .row{display:flex;flex-wrap:wrap;gap:6px}
  .chk{display:flex;align-items:center;gap:8px;min-height:36px}
  .chk input{width:20px;height:20px;accent-color:var(--hole)}
+ .fld input[type=range]{border:0;padding:0;background:none;accent-color:var(--acc)}
  .sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line);padding:0}
  .sw.on{box-shadow:0 0 0 2px var(--acc)}
  .face{background:var(--acc2);border-radius:10px;padding:10px;margin:0 0 6px}
@@ -234,20 +237,65 @@ button{cursor:pointer}
 .mbox .mi:hover{background:var(--acc2)}
 .mbox .mi small{color:var(--mute);margin-left:auto;font-size:12px}
 .mbox ul{padding-left:18px;margin:6px 0}.mbox li{margin:4px 0}
+.mbox.wide{width:min(760px,100%)}
+.mbox h4{font-size:12px;color:var(--mute);margin:14px 0 6px}
+.krow{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)}
+.krow>span:first-child{flex:1;font-size:13.5px}
+.kb{display:inline-flex;align-items:center}
+.key{min-width:84px;height:32px;border:1px solid var(--line);border-radius:7px;background:light-dark(#fff,#1a1d22);font:600 12.5px/1 Inter,sans-serif;font-variant-numeric:tabular-nums}
+.key:hover{border-color:var(--acc)}.key.cap{background:var(--acc);border-color:var(--acc);color:#fff}
+.kx{border:0;background:transparent;color:var(--mute);width:24px;height:32px;font-size:16px}.kx:hover{color:var(--hole)}
 </style>
 <div class="modal" id="mFile"><div class="mbox">
  <h2>File</h2>
  <button class="mi" id="fStl">Esporta per stampa (STL)<small>.zip con .stl</small></button>
- <button class="mi" id="fSave">Salva progetto<small>.json</small></button>
- <label class="mi" style="cursor:pointer">Apri progetto<small>.json</small><input type="file" id="fOpen" accept=".json,application/json" hidden></label>
+ <button class="mi" id="fDesk">Scrivania<small>tutti i progetti</small></button>
+ <button class="mi" id="fNew">Nuovo progetto vuoto<small>sulla scrivania</small></button>
+ <button class="mi" id="fSave">Esporta progetto<small>.json (backup)</small></button>
+ <label class="mi" style="cursor:pointer">Importa progetto<small>.json → nuovo progetto</small><input type="file" id="fOpen" accept=".json,application/json" hidden></label>
  <label class="mi" style="cursor:pointer">Importa modello STL<small>.stl</small><input type="file" id="fImp" accept=".stl" hidden></label>
- <button class="mi" id="fNew">Nuovo progetto vuoto</button>
- <button class="mi" id="fEx">Ricarica pezzo d'esempio</button>
+ <button class="mi" id="fEx">Apri il pezzo d'esempio<small>nuovo progetto</small></button>
+ <button class="mi" id="fKeys">Tasti rapidi…<small>preset e passo frecce</small></button>
  <h4 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Piatto di stampa (mm)</h4>
  <div class="grid3"><div class="fld"><label>X</label><input id="bedX" type="number" value="220"></div><div class="fld"><label>Y</label><input id="bedY" type="number" value="220"></div><div class="fld"><label>Z</label><input id="bedZ" type="number" value="250"></div></div>
  <div class="grid2" style="margin-top:6px"><div class="fld"><label>Passo griglia / snap (mm)</label><input id="snap" type="number" value="1" step="0.1"></div><div class="fld"><label>Densità materiale g/cm³</label><input id="dens" type="number" value="1.24" step="0.01"></div></div>
  <p class="hint" id="dlNote"></p>
  <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Chiudi</button></div>
+</div></div>
+<style>
+.deskTop{display:flex;gap:8px;align-items:center;margin-bottom:12px}.deskTop h2{margin:0;flex:1}.deskTop .txt{max-width:240px}
+#deskGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.pc{border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;background:light-dark(#fff,#1a1d22)}
+.pc.cur{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.pth{border:0;padding:0;background:#e6e9ed;aspect-ratio:16/10;position:relative;display:grid;place-items:center;overflow:hidden;cursor:pointer}
+.pth img{width:100%;height:100%;object-fit:cover;display:block}.pth:hover img{transform:scale(1.04)}.pth img{transition:transform .2s}
+.pth em{position:absolute;left:8px;top:8px;background:var(--acc);color:#fff;font:600 11px/1 Inter,sans-serif;font-style:normal;padding:4px 7px;border-radius:6px}
+.nothumb{color:#7a828c;font-size:12px}
+.pin{padding:8px 10px 4px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.pin b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pin small{color:var(--mute);font-size:11.5px}.pin .txt{height:30px;font-size:14px}
+.pa{display:flex;gap:4px;padding:4px 8px 8px;flex-wrap:wrap}.pa .btn{flex:1;padding:0 4px;font-size:12px;height:28px}
+.pa .btn.arm{background:var(--hole);border-color:var(--hole);color:#fff}
+.pc.new{align-items:center;justify-content:center;gap:4px;min-height:190px;cursor:pointer;border-style:dashed;color:var(--ink)}
+.pc.new:hover{border-color:var(--acc)}.pc.new .plus{font-size:34px;line-height:1;color:var(--acc)}.pc.new small{color:var(--mute)}
+@media(max-width:760px){
+ .deskTop{flex-wrap:wrap}.deskTop h2{flex-basis:100%}.deskTop .txt{max-width:none;flex:1;min-width:0}
+ #deskGrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.pc.new{min-height:120px}
+ .pa .btn{flex:1 1 40%}
+}
+@media(max-width:520px){#bDesk{display:none}}
+</style>
+<div class="modal" id="mDesk"><div class="mbox wide">
+ <div class="deskTop"><h2>Scrivania</h2><input class="txt" id="deskQ" type="search" placeholder="Cerca progetto…" aria-label="Cerca progetto"><button class="btn sm" data-dsample="1">Pezzo d'esempio</button></div>
+ <div id="deskGrid"></div>
+ <p class="hint" id="deskNote"></p>
+ <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn" data-close>Chiudi</button></div>
+</div></div>
+<div class="modal" id="mKeys"><div class="mbox wide">
+ <h2>Tasti rapidi</h2>
+ <div class="grid2"><div class="fld"><label for="keyPreset">Preset</label><select id="keyPreset"></select></div><div class="fld"><label for="keyStep">Passo frecce (mm per pressione)</label><input id="keyStep" type="number" step="0.1" min="0.01" inputmode="decimal"></div></div>
+ <p class="hint">Clic su un tasto e premi quello nuovo (Esc annulla). Ogni azione può avere un tasto alternativo; un tasto già usato viene tolto dall'altra azione. Esc e, nello schizzo, L, B, Invio e Canc restano fissi.</p>
+ <div id="keyList"></div>
+ <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="keyReset">Ripristina il preset</button><button class="btn pri" data-close>Fatto</button></div>
 </div></div>
 <div class="modal" id="mHelp"><div class="mbox">
  <h2>Come si usa</h2>
@@ -256,6 +304,11 @@ button{cursor:pointer}
   <li><b>Col mouse</b>: <b>clic</b> = corpo intero · <b>Ctrl+clic</b> = faccia (di nuovo Ctrl+clic sulla stessa = tutte le facce laterali) · passando sopra uno <b>spigolo</b> si illumina, clic per selezionarlo, Ctrl o Maiusc+clic per aggiungerne altri.</li>
   <li><b>Col dito</b>: tocca = corpo, tocca ancora = faccia, poi facce laterali. Per gli spigoli attiva «Spigoli» nella barra.</li>
   <li><b>Schizzo</b>: seleziona una faccia piana (Ctrl+clic) e premi lo strumento Schizzo per disegnarci sopra, oppure disegna sul piatto; durante lo schizzo Ctrl+clic su un pezzo cambia faccia. <b>Retta</b> (L): clic per aggiungere punti. <b>Curva</b> (B): clic e trascina per una curva di Bézier. Trascina punti e maniglie per correggerli (Alt = maniglie indipendenti), Maiusc blocca gli angoli a 15°, tocca il primo punto per chiudere. Nell'ispettore: punti con coordinate o lunghezza e angolo, forme (rettangolo, cerchio, poligono, asola), altezza, direzione (fuori, dentro, simmetrica) e operazione (nuovo corpo, foro, unisci al pezzo). «Crea solido 3D» (Invio) lo estrude; poi «Modifica schizzo» lo riapre.</li>
+  <li><b>Velina</b>: nello schizzo, «Carica foto» mette un'immagine sul piano come carta da ricalco. Regola larghezza, posizione, rotazione e trasparenza, poi «Calibra con 2 punti»: tocca due punti di cui conosci la distanza e scrivila, così la foto ha la scala giusta.</li>
+  <li><b>Frecce della tastiera</b>: spostano il corpo o il pezzo selezionato del passo impostato (campo «Passo frecce» nell'ispettore o in Tasti rapidi); PagSu/PagGiù (o Maiusc+Su/Giù) lo alzano e abbassano, Maiusc+PagSu/PagGiù moltiplicano o dividono il passo per 10. Nello schizzo spostano il punto selezionato.</li>
+  <li><b>Tasti rapidi</b> (☰ → Tasti rapidi): scegli un preset (predefinito, mano sinistra, tastierino numerico) oppure clicca un tasto e premi quello che preferisci.</li>
+  <li><b>Serie circolare</b>: numero di copie, distanza dal centro del pezzo e angolo iniziale; con «Lascia il pezzo al centro» l'originale resta fermo e le copie gli girano intorno.</li>
+  <li><b>Scrivania</b>: ogni progetto si salva da solo, con la sua anteprima. Dalla scrivania li vedi tutti, li apri, rinomini, duplichi o elimini. Sono conservati in questo browser: per un backup usa ☰ → Esporta progetto.</li>
   <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
   <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato con un piano perpendicolare a X, Y o Z. Asse, posizione del taglio e distanza tra le due metà si regolano nell'ispettore.</li>
   <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>

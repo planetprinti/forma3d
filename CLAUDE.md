@@ -16,7 +16,7 @@ Dipendenze da CDN (import map in `index.html`): three@0.160.0 (+ addons), three-
 Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi XYZ], hole, color, g?, mods?, pts?, cut?, mid? }`
 
 - Unità mm, **Z in alto**, piatto di stampa z = 0.
-- `type`: box, cylinder, tube, sphere, cone, prism, wedge, torus, extrude (`pts` = poligono antiorario relativo a pos), mesh (STL importato, geometria in `meshStore[mid]`, non salvata in localStorage).
+- `type`: box, cylinder, tube, sphere, cone, prism, wedge, torus, extrude (`pts` = poligono antiorario relativo a pos), mesh (STL importato, geometria in `meshStore[mid]`, salvata solo nel record della scrivania in IndexedDB, non in localStorage).
 - `hole: true` = sottrae materiale. Senza `g` toglie da ogni parte che attraversa, con `g` solo dal proprio pezzo.
 - `g` = id pezzo: corpi con lo stesso `g` sono uniti e si muovono insieme. **I corpi devono restare separati salvo richiesta esplicita** (Aggiungi al pezzo).
 - `cut: true` = taglio nascosto creato da Dividi.
@@ -34,10 +34,14 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 - Schizzo su piano/faccia: `startSketch`, `sketchTap`, `finishSketch` (piano `SK` con basi u,v,n). Stato in `SKD`: `pts` = `[{p:[x,y], i?, o?}]` (maniglie Bézier entrante/uscente), `closed`, `sel`, `hist` (annulla interno), `edit` (id del corpo in modifica), `host`. Opzioni in `skOpt` (mode line|curve, h, dir out|in|sym, op new|cut|join). Tassellazione `skPoly`, inserimento punto `skInsert` (de Casteljau), forme `skShape`. Il pannello impostazioni è nell'ispettore (`renderSketchPanel`, `sketchPanelChange/Click`).
 - Un'estrusione nata da schizzo conserva `sk` (i punti con maniglie, in coordinate locali, piano = tappo inferiore) per «Modifica schizzo». `sk` va tolto quando `pts` cambia per altre vie (push/pull laterale, specchio, correggi); non viene inviato all'AI e viene riattaccato se l'AI lascia `pts` uguale.
 - Catene (`chainsOf`): segmenti consecutivi uniti da vertici lisci (svolta < 20°) formano una sola faccia `s<primo>` e un solo spigolo `t<primo>`/`b<primo>`; i vertici lisci non hanno spigolo `v`. I raccordi dei tappi usano `sweepCutter` (un utensile spazzato lungo tutta la catena) e un'unione CSG ad albero.
+- Velina: `S.ref = { img (dataURL jpeg ≤2048 px), w (larghezza mm), x, y (centro sul piano), rot, op, on }`, disegnata da `refMesh()` sul piano dello schizzo; calibrazione in `SKD.cal` (2 punti, poi «Applica»). Salvata solo sulla scrivania, non in `f3proj`.
+- Serie: `arrayLinear`, `arrayCirc(n, count, R, a0, keep, rotate)` (con `keep` il pezzo resta al centro e le copie stanno a distanza R), `copyGroup` copia un pezzo intero con nuovo `g`.
+- Tasti: `ACTIONS` (id, etichetta, funzione) → `ACT`; `PRESETS` + `COMMON`; mappa utente in `KEYS` (localStorage `f3keys`, `{preset, map:{azione:[tasto, alternativo]}}`), nomi tasto da `keyName(e)` (es. `Ctrl+Shift+Z`, `Numpad4`). Frecce: `nudge(dir)` sposta il pezzo di `S.step` mm (`f3step`) secondo la vista; nello schizzo `skNudge`.
+- Scrivania: `Desk` (IndexedDB `forma3d`/`proj`, ripiego localStorage `f3desk` senza STL). Record `{ id, name, nodes, updated, thumb, meshes:{mid: Float32Array}, ref, sample }`. `S.pid` = progetto aperto (`f3cur`); `changed()` → `scheduleSave()` (1,2 s) → `saveNow()`; miniatura `thumbnail()` al massimo ogni 8 s. `loadRecord`, `openProject`, `newProject`, `openDesk`/`renderDesk`. All'avvio si carica subito `f3proj` (copia veloce senza STL) e poi il record della scrivania.
 - Comandi: `doMate` (Sposta su), `layOnBed`, `splitPart`, `fixImperfections`/`straightenPoly`, `scaleModel`.
 - Booleane e anteprima: `computeParts`, `previewMesh` (sbalzi), export `stlBinary` + `zip`.
 - AI: `PROMPT` + `selContext()` → `sample.json(...)` → `sanitize()` del modello restituito.
-- Undo/redo: `commit(fn)` salva lo snapshot prima della modifica; `changed()` ridisegna tutto e salva in localStorage (`f3proj`).
+- Undo/redo: `commit(fn)` salva lo snapshot prima della modifica; `changed()` ridisegna tutto, salva in localStorage (`f3proj`) e programma il salvataggio sulla scrivania. Undo/redo sono per progetto (si azzerano aprendone un altro).
 - Render su richiesta: il loop disegna solo se `dirty`. Chi cambia la scena fuori da `sync`/`updateGizmos`/`changed` deve chiamare `invalidate()`.
 - Memoria GPU: per svuotare un gruppo di helper usa `clearGroup(g)` (libera le geometrie); materiali degli helper condivisi in `M`, sfera unitaria `DOT` + `marker()`. `gcache` è LRU (200 voci) e libera le geometrie scartate.
 - Booleane: `computeParts` tiene in `partCache` il risultato CSG di ogni parte (chiave = forma e posizione dei corpi e dei fori che la toccano), così si ricalcola solo la parte modificata.

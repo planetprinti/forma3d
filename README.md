@@ -26,11 +26,16 @@ Poi apri http://localhost:5173
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
 - Sposta su (appoggia una faccia su un'altra), Porta sul piano, Dividi, Correggi imperfezioni
 - Anteprima di stampa con parti colorate e sbalzi oltre 45° in rosso
-- Export STL (in .zip, una per parte), salvataggio/apertura progetto .json, import STL
+- Foto di riferimento (velina) sotto lo schizzo, con larghezza, posizione, rotazione, trasparenza e calibrazione della scala con 2 punti
+- Serie lineare e circolare (numero di copie, distanza dal centro, pezzo che resta al centro con le copie attorno)
+- Spostamento con le frecce della tastiera di un passo in mm a scelta; tasti rapidi personalizzabili con preset (predefinito, mano sinistra, tastierino numerico)
+- Scrivania: ogni progetto si salva da solo nel browser (IndexedDB, con miniatura, STL importati e foto); da lì si aprono, rinominano, duplicano ed eliminano
+- Export STL (in .zip, una per parte), esportazione/importazione progetto .json (backup), import STL
 - Comandi AI in linguaggio naturale (solo dentro claude.ai, vedi sotto)
 
 ## Limiti noti
 
 - L'AI usa `window.claude.use("sample")`, disponibile solo quando la pagina gira come artifact su claude.ai.
   In locale la barra AI si disattiva: per riattivarla va collegata un'API (es. Anthropic Messages API tramite un piccolo backend).
+- La scrivania vive nel browser in uso: per passare i progetti a un altro dispositivo esportali in .json.
 - Raccordi sui bordi superiori/inferiori dei profili: dove si incontrano tre raccordi l'angolo è approssimato.
