@@ -1,0 +1,42 @@
+# Forma3D – note per Claude Code
+
+Rispondi e scrivi i testi dell'interfaccia in **italiano**. L'utente usa l'app soprattutto su PC con mouse, a volte su tablet/telefono.
+
+## Struttura
+
+- `index.html` – markup, CSS (blocchi `<style>` per sezione), import map dei moduli CDN, carica `src/app.js`.
+- `src/app.js` – tutta la logica (un unico modulo ES).
+- `forma3d-standalone.html` – build a file unico (HTML + JS inline) per pubblicarla come artifact su claude.ai.
+  Per rigenerarla: sostituisci `<script type="module" src="./src/app.js"></script>` con il contenuto di `src/app.js` dentro `<script type="module">`.
+
+Dipendenze da CDN (import map in `index.html`): three@0.160.0 (+ addons), three-mesh-bvh@0.7.3, three-bvh-csg@0.0.16.
+
+## Modello dati (stato `S.nodes`)
+
+Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi XYZ], hole, color, g?, mods?, pts?, cut?, mid? }`
+
+- Unità mm, **Z in alto**, piatto di stampa z = 0.
+- `type`: box, cylinder, tube, sphere, cone, prism, wedge, torus, extrude (`pts` = poligono antiorario relativo a pos), mesh (STL importato, geometria in `meshStore[mid]`, non salvata in localStorage).
+- `hole: true` = sottrae materiale. Senza `g` toglie da ogni parte che attraversa, con `g` solo dal proprio pezzo.
+- `g` = id pezzo: corpi con lo stesso `g` sono uniti e si muovono insieme. **I corpi devono restare separati salvo richiesta esplicita** (Aggiungi al pezzo).
+- `cut: true` = taglio nascosto creato da Dividi.
+- `mods` = raccordi/smussi per spigolo: `{ "<id>": { k: "f"|"c", r } }`.
+  Profili (box, prism, extrude, wedge): `v<i>` spigolo lungo l'estrusione al vertice i, `t<i>`/`b<i>` segmento i→i+1 sul tappo superiore/inferiore.
+  Torniti: cylinder/cone `top`/`bot`, tube `to`/`ti`/`bo`/`bi`.
+
+## Pezzi chiave di `src/app.js`
+
+- `describe(n)` → descrizione geometrica: `prof` (profilo 2D estruso, `map` per il cuneo) o `lathe` (profilo r,z tornito).
+- `roundPoly` raccorda/smussa gli angoli 2D (spigoli verticali, bordi dei torniti); `edgeCutter` + CSG per i bordi dei tappi.
+- `buildGeo` / `geoOf` (cache) → geometria, `featureEdges` (spigoli disegnati, ignora le giunzioni a T delle booleane), `edgeLines` (spigoli selezionabili).
+- Facce: `faceIds`, `faceInfo`, `faceFromHit`, `worldFace`. Push/pull: `pushPull`, `offsetPoly`.
+- Selezione: `onTap` (clic corpo / Ctrl faccia / spigolo), hover spigoli in `pointermove`, livelli `S.level` = edge|face|group|body|part.
+- Schizzo su piano/faccia: `startSketch`, `sketchTap`, `finishSketch` (piano `SK` con basi u,v,n).
+- Comandi: `doMate` (Sposta su), `layOnBed`, `splitPart`, `fixImperfections`/`straightenPoly`, `scaleModel`.
+- Booleane e anteprima: `computeParts`, `previewMesh` (sbalzi), export `stlBinary` + `zip`.
+- AI: `PROMPT` + `selContext()` → `sample.json(...)` → `sanitize()` del modello restituito.
+- Undo/redo: `commit(fn)` salva lo snapshot prima della modifica; `changed()` ridisegna tutto e salva in localStorage (`f3proj`).
+
+## Verifica
+
+Non c'è una suite di test. Dopo le modifiche: `node --check src/app.js`, poi prova in browser (`npm start`) con la console aperta.

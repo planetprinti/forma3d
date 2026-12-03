@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Forma3D – CAD per stampa 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: strumento da officina, preciso e calmo, come un buon CAD da tablet
+   IDEA: il piatto di stampa visto dall'alto, con il pezzo che ci appoggia sopra
+   PICTURE: la viewport 3D è l'intera app; pannelli flottanti arrotondati sopra
+   COLOUR/TYPE: grigio lavagna chiaro / grafite scuro, blu selezione, rosso fori; Inter Tight + Inter
+   LAYOUT: barra strumenti a sinistra, ispettore a destra, barra AI in basso; su telefono tutto in basso */
+:root{color-scheme:light dark;--bg:light-dark(#e6e9ed,#16191d);--panel:light-dark(#ffffffee,#23272ded);--ink:light-dark(#15181c,#eef1f4);--mute:light-dark(#5d6670,#9aa4ae);--line:light-dark(#d5dae0,#363c44);--acc:#2f6bff;--acc2:light-dark(#e8efff,#1f2b4a);--hole:#e5484d;--ok:#1a9a5b;--warn:#d97706}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-sel" viewBox="0 0 24 24"><path d="M5 3l13 8-6 1.5L9 19z"/></symbol>
+ <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
+ <symbol id="i-rot" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></symbol>
+ <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
+ <symbol id="i-cyl" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/></symbol>
+ <symbol id="i-sph" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3"/></symbol>
+ <symbol id="i-cone" viewBox="0 0 24 24"><path d="M12 3L5 18c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6z"/></symbol>
+ <symbol id="i-tor" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5"/><ellipse cx="12" cy="11.5" rx="3.5" ry="1.6"/></symbol>
+ <symbol id="i-tube" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><ellipse cx="12" cy="6" rx="3.5" ry="1.2"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6"/></symbol>
+ <symbol id="i-hex" viewBox="0 0 24 24"><path d="M7 4h10l4 7-4 7H7l-4-7z"/></symbol>
+ <symbol id="i-wedge" viewBox="0 0 24 24"><path d="M4 19h16L4 6zM4 6l5-3v13M20 19l-11-3"/></symbol>
+ <symbol id="i-sketch" viewBox="0 0 24 24"><path d="M4 18l4-11 7 3 5 8z"/><circle cx="4" cy="18" r="1.3"/><circle cx="8" cy="7" r="1.3"/><circle cx="15" cy="10" r="1.3"/><circle cx="20" cy="18" r="1.3"/></symbol>
+ <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2"/></symbol>
+ <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+ <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+ <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+ <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+ <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></symbol>
+ <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+ <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+ <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+ <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+ <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 20h18M12 3v11M8 10l4 4 4-4"/><rect x="7" y="15" width="10" height="3" rx="1"/></symbol>
+ <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20L16 8M14 6l4 4M18 3v3M16.5 4.5h3M21 9v2M20 10h2M10 3v2M9 4h2"/></symbol>
+ <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.2 8.2L20 20M8.2 15.8L20 4"/></symbol>
+ <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 1-1 1.7M12 17h.01"/></symbol>
+</svg>
+
+<style>
+#app{position:fixed;inset:0;display:grid;grid-template-rows:52px 1fr auto}
+.top{display:flex;align-items:center;gap:6px;padding:0 10px;padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line);background:var(--panel);backdrop-filter:blur(10px);z-index:5}
+.brand{font:700 18px/1 'Inter Tight',sans-serif;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;margin-right:6px}
+.brand b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--acc);color:#fff;font-size:14px}
+#pname{border:0;background:transparent;font-weight:600;width:min(220px,30vw);padding:6px;border-radius:8px}
+#pname:focus{outline:2px solid var(--acc);background:var(--acc2)}
+.sp{flex:1}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;min-width:40px;padding:0 10px;border:1px solid transparent;border-radius:10px;background:transparent}
+.ib:hover{background:var(--acc2)}.ib:disabled{opacity:.35;pointer-events:none}
+.ib.on{background:var(--acc);color:#fff}
+.ib:focus-visible,.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.btn{height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.red{color:var(--hole)}
+.btn.sm{height:30px;padding:0 9px;font-size:13px}
+#vp{position:relative;overflow:hidden;touch-action:none}
+#vp canvas{display:block;width:100%;height:100%;outline:none}
+.float{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px #0000001a;backdrop-filter:blur(10px)}
+</style>
+<div id="app">
+ <header class="top">
+  <div class="brand"><b>F</b><span class="hide-s">Forma3D</span></div>
+  <input id="pname" value="Staffa di prova" aria-label="Nome progetto">
+  <div class="sp"></div>
+  <button class="ib" id="bUndo" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+  <button class="ib" id="bRedo" title="Ripeti (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+  <button class="ib" id="bPrev" title="Anteprima risultato di stampa"><svg class="ic"><use href="#i-eye"/></svg><span class="hide-s">Anteprima</span></button>
+  <button class="ib" id="bTheme" title="Tema"><svg class="ic"><use href="#i-auto"/></svg></button>
+  <button class="ib" id="bHelp" title="Guida"><svg class="ic"><use href="#i-help"/></svg></button>
+  <button class="ib" id="bMenu" title="File ed esportazione"><svg class="ic"><use href="#i-menu"/></svg></button>
+ </header>
+
+ <style>
+ .tools{left:12px;top:12px;display:flex;flex-direction:column;gap:2px;padding:6px;max-height:calc(100% - 24px);overflow-y:auto}
+ .tools .sep{height:1px;background:var(--line);margin:4px 2px}
+ .tools .ib{width:44px;height:44px;padding:0}
+ .stats{left:76px;top:12px;padding:8px 12px;display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;max-width:calc(100% - 640px)}
+ .stats div{display:flex;flex-direction:column;line-height:1.25}
+ .stats span{color:var(--mute);font-size:11.5px}
+ .stats strong{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+ .stats .bad{color:var(--hole)}
+ .views{right:324px;top:12px;display:flex;padding:4px;gap:2px}
+ .views .ib{height:34px;min-width:34px;font-size:12px;font-weight:600;padding:0 8px}
+ .insp{right:12px;top:12px;width:300px;max-height:calc(100% - 24px);overflow-y:auto;padding:14px}
+ .insp h3{font:600 15px/1.2 'Inter Tight',sans-serif;margin:0 0 2px}
+ .insp .sub{color:var(--mute);font-size:12.5px;margin-bottom:10px}
+ .insp h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px}
+ .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .fld{display:flex;flex-direction:column;gap:2px}
+ .fld label{font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .fld input,.fld select,.txt{height:36px;border:1px solid var(--line);border-radius:8px;background:light-dark(#fff,#1a1d22);padding:0 8px;font-size:16px;width:100%;font-variant-numeric:tabular-nums}
+ .row{display:flex;flex-wrap:wrap;gap:6px}
+ .chk{display:flex;align-items:center;gap:8px;min-height:36px}
+ .chk input{width:20px;height:20px;accent-color:var(--hole)}
+ .sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line);padding:0}
+ .sw.on{box-shadow:0 0 0 2px var(--acc)}
+ .face{background:var(--acc2);border-radius:10px;padding:10px;margin:0 0 6px}
+ .face b{display:block;font-size:13px;margin-bottom:2px}
+ .list{display:flex;flex-direction:column;gap:2px}
+ .li{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;border:0;background:transparent;text-align:left;min-height:40px}
+ .li:hover{background:var(--acc2)}
+ .li .dot{width:12px;height:12px;border-radius:3px;flex:none}
+ .li em{margin-left:auto;font-style:normal;font-size:11px;color:var(--hole);font-weight:600}
+ .hint{font-size:12.5px;color:var(--mute);margin:6px 0 0}
+ .chips{display:flex;flex-wrap:wrap;gap:6px}
+ .chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:6px 10px;font-size:12.5px;text-align:left}
+ .chip:hover{border-color:var(--acc);color:var(--acc)}
+ .lbl{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font:600 12px/1 Inter;padding:5px 7px;border-radius:6px;transform:translate(-50%,-140%);white-space:nowrap;font-variant-numeric:tabular-nums}
+ .sketchbar{left:50%;top:12px;transform:translateX(-50%);padding:10px;display:none;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 24px)}
+ .sketchbar.on{display:flex}
+ .tools .ib.filt{font-size:11px;font-weight:600;height:34px}
+ .lv{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 2px}
+ .lv button{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 10px;font-size:12px;min-height:30px}
+ .lv button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+ .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+ .seg button{border:0;background:transparent;height:34px;padding:0 10px;font-size:13px}
+ .seg button.on{background:var(--acc);color:#fff}
+ .card{background:var(--acc2);border-radius:10px;padding:10px;margin:8px 0 6px}
+ .card b{display:block;font-size:13px;margin-bottom:2px}
+ .sketchbar .fld input{width:80px}
+ .toast{left:50%;bottom:14px;transform:translateX(-50%);padding:9px 14px;font-weight:500;display:none;max-width:calc(100% - 24px)}
+ .sample{position:absolute;right:12px;bottom:10px;font-size:11px;color:var(--mute)}
+ @media(max-width:760px){
+  .hide-s{display:none}
+  .tools{left:6px;right:6px;top:auto;bottom:6px;flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none;scroll-snap-type:x proximity}
+  .tools .sep{width:1px;height:auto;margin:2px 4px}
+  .stats{left:6px;top:6px;max-width:calc(100% - 60px);gap:10px;padding:6px 10px}
+  .views{right:6px;top:74px;flex-direction:column}
+  .insp{left:6px;right:6px;top:auto;bottom:66px;width:auto;max-height:46%;border-radius:14px}
+  .insp.min{max-height:52px;overflow:hidden}
+  .sketchbar{top:auto;bottom:66px}
+  .sample{display:none}
+ }
+ </style>
+ <main id="vp">
+  <nav class="float tools" id="tools" aria-label="Strumenti">
+   <button class="ib on" data-tool="select" title="Seleziona corpo / faccia"><svg class="ic"><use href="#i-sel"/></svg></button>
+   <button class="ib" data-tool="move" title="Sposta"><svg class="ic"><use href="#i-move"/></svg></button>
+   <button class="ib" data-tool="rotate" title="Ruota"><svg class="ic"><use href="#i-rot"/></svg></button>
+   <div class="sep"></div>
+   <button class="ib filt on" data-filt="auto" title="Selezione automatica: facce, o spigoli se tocchi vicino a un bordo">Auto</button>
+   <button class="ib filt" data-filt="face" title="Seleziona solo facce">Facce</button>
+   <button class="ib filt" data-filt="edge" title="Seleziona spigoli (tocchi successivi ne aggiungono altri)">Spigoli</button>
+   <div class="sep"></div>
+   <button class="ib" data-add="box" title="Cubo / parallelepipedo"><svg class="ic"><use href="#i-box"/></svg></button>
+   <button class="ib" data-add="cylinder" title="Cilindro"><svg class="ic"><use href="#i-cyl"/></svg></button>
+   <button class="ib" data-add="tube" title="Tubo"><svg class="ic"><use href="#i-tube"/></svg></button>
+   <button class="ib" data-add="sphere" title="Sfera"><svg class="ic"><use href="#i-sph"/></svg></button>
+   <button class="ib" data-add="cone" title="Cono"><svg class="ic"><use href="#i-cone"/></svg></button>
+   <button class="ib" data-add="prism" title="Prisma esagonale"><svg class="ic"><use href="#i-hex"/></svg></button>
+   <button class="ib" data-add="wedge" title="Cuneo / rampa"><svg class="ic"><use href="#i-wedge"/></svg></button>
+   <button class="ib" data-add="torus" title="Toro"><svg class="ic"><use href="#i-tor"/></svg></button>
+   <div class="sep"></div>
+   <button class="ib" data-tool="sketch" title="Schizzo + estrusione"><svg class="ic"><use href="#i-sketch"/></svg></button>
+   <button class="ib" data-tool="measure" title="Misura distanza"><svg class="ic"><use href="#i-ruler"/></svg></button>
+   <div class="sep"></div>
+   <button class="ib" id="tBed" title="Porta sul piano: appoggia la selezione (o la faccia selezionata) sul piatto"><svg class="ic"><use href="#i-bed"/></svg></button>
+   <button class="ib" id="tSplit" title="Dividi: taglia in due il corpo selezionato"><svg class="ic"><use href="#i-cut"/></svg></button>
+   <button class="ib" id="tFix" title="Correggi imperfezioni: raddrizza e mette in squadra"><svg class="ic"><use href="#i-wand"/></svg></button>
+  </nav>
+  <div class="float stats" id="stats" aria-live="polite"></div>
+  <div class="float views">
+   <button class="ib" data-view="iso" title="Vista isometrica">ISO</button>
+   <button class="ib" data-view="top" title="Vista dall'alto">Su</button>
+   <button class="ib" data-view="front" title="Vista frontale">Fr</button>
+   <button class="ib" data-view="right" title="Vista destra">Dx</button>
+   <button class="ib" data-view="fit" title="Inquadra tutto">⤢</button>
+  </div>
+  <aside class="float insp" id="insp"></aside>
+  <div class="float sketchbar" id="sketchbar">
+   <span id="skInfo" style="font-size:13px">Tocca il piano per aggiungere punti</span>
+   <label class="chk" style="font-size:13px"><input type="checkbox" id="skCut" style="accent-color:var(--hole)"> Taglia nel pezzo</label>
+   <div class="fld"><label for="skH">Estrusione mm</label><input id="skH" type="number" inputmode="decimal" value="10" step="0.5"></div>
+   <button class="btn sm" id="skUndo">Togli punto</button>
+   <button class="btn sm" id="skRect">Rettangolo 30×20</button>
+   <button class="btn sm red" id="skCancel">Annulla</button>
+   <button class="btn sm pri" id="skDone">Estrudi</button>
+  </div>
+  <div class="float sketchbar" id="modebar"><span id="mbText" style="font-size:13px;font-weight:500"></span><label class="chk" id="mbJoinL" style="font-size:13px"><input type="checkbox" id="mbJoin" style="accent-color:var(--acc)"> e aggiungi al pezzo</label><button class="btn sm red" id="mbCancel">Annulla</button></div>
+  <div class="float sketchbar" id="prevbar" style="font-size:13px"><span id="pbText"></span><label class="chk" style="font-size:13px"><input type="checkbox" id="pbOver" checked style="accent-color:var(--hole)"> Sbalzi</label></div>
+  <div class="float toast" id="toast" role="status"></div>
+  <div id="lbls"></div>
+  <div class="sample" id="sampleNote">Pezzo d'esempio: staffa a L — sostituiscilo con il tuo</div>
+ </main>
+
+ <style>
+ .aibar{border-top:1px solid var(--line);background:var(--panel);padding:8px 10px calc(8px + env(safe-area-inset-bottom));z-index:6}
+ .aiin{display:flex;gap:6px;align-items:center;max-width:900px;margin:0 auto}
+ .aiin .txt{flex:1;height:44px;border-radius:12px;padding:0 12px}
+ .aiin .spk{color:var(--acc)}
+ .ailog{max-width:900px;margin:0 auto 8px;display:none;gap:8px;align-items:flex-start;background:var(--acc2);border-radius:12px;padding:9px 10px;font-size:13.5px}
+ .ailog.on{display:flex}
+ .ailog p{margin:0;flex:1;white-space:pre-wrap;max-height:110px;overflow-y:auto}
+ .tier{height:44px;border:1px solid var(--line);border-radius:12px;background:transparent;padding:0 6px;font-size:13px}
+ .busy .spk{animation:spin 1.2s linear infinite}
+ @keyframes spin{to{transform:rotate(360deg)}}
+ </style>
+ <footer class="aibar" id="aibar">
+  <div class="ailog" id="ailog"><svg class="ic spk"><use href="#i-spark"/></svg><p id="aimsg"></p><button class="btn sm" id="aiUndo">Annulla modifica</button><button class="ib" id="aiClose" title="Chiudi" style="height:30px;min-width:30px"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <form class="aiin" id="aiform">
+   <svg class="ic spk" aria-hidden="true"><use href="#i-spark"/></svg>
+   <input class="txt" id="aiq" autocomplete="off" placeholder="Chiedi all'AI: «porta questa faccia a 5 × 4 mm, spessore 3»" aria-label="Comando per l'AI">
+   <button type="button" class="ib" id="aiMic" hidden title="Detta"><svg class="ic"><use href="#i-mic"/></svg></button>
+   <select class="tier" id="aiTier" title="Precisione AI"><option value="default">Rapida</option><option value="complex">Accurata</option></select>
+   <button class="ib on" id="aiSend" title="Invia"><svg class="ic"><use href="#i-send"/></svg></button>
+  </form>
+ </footer>
+</div>
+
+<style>
+.modal{position:fixed;inset:0;background:#0006;display:none;place-items:center;z-index:20;padding:16px}
+.modal.on{display:grid}
+.mbox{background:var(--panel);color:var(--ink);border-radius:16px;padding:18px;width:min(460px,100%);max-height:90vh;overflow-y:auto;border:1px solid var(--line)}
+.mbox h2{font:700 20px/1.2 'Inter Tight',sans-serif;margin:0 0 10px}
+.mbox .mi{display:flex;width:100%;text-align:left;align-items:center;gap:10px;padding:12px;border-radius:10px;border:0;background:transparent;min-height:44px}
+.mbox .mi:hover{background:var(--acc2)}
+.mbox .mi small{color:var(--mute);margin-left:auto;font-size:12px}
+.mbox ul{padding-left:18px;margin:6px 0}.mbox li{margin:4px 0}
+</style>
+<div class="modal" id="mFile"><div class="mbox">
+ <h2>File</h2>
+ <button class="mi" id="fStl">Esporta per stampa (STL)<small>.zip con .stl</small></button>
+ <button class="mi" id="fSave">Salva progetto<small>.json</small></button>
+ <label class="mi" style="cursor:pointer">Apri progetto<small>.json</small><input type="file" id="fOpen" accept=".json,application/json" hidden></label>
+ <label class="mi" style="cursor:pointer">Importa modello STL<small>.stl</small><input type="file" id="fImp" accept=".stl" hidden></label>
+ <button class="mi" id="fNew">Nuovo progetto vuoto</button>
+ <button class="mi" id="fEx">Ricarica pezzo d'esempio</button>
+ <h4 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Piatto di stampa (mm)</h4>
+ <div class="grid3"><div class="fld"><label>X</label><input id="bedX" type="number" value="220"></div><div class="fld"><label>Y</label><input id="bedY" type="number" value="220"></div><div class="fld"><label>Z</label><input id="bedZ" type="number" value="250"></div></div>
+ <div class="grid2" style="margin-top:6px"><div class="fld"><label>Passo griglia / snap (mm)</label><input id="snap" type="number" value="1" step="0.1"></div><div class="fld"><label>Densità materiale g/cm³</label><input id="dens" type="number" value="1.24" step="0.01"></div></div>
+ <p class="hint" id="dlNote"></p>
+ <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Chiudi</button></div>
+</div></div>
+<div class="modal" id="mHelp"><div class="mbox">
+ <h2>Come si usa</h2>
+ <ul>
+  <li><b>Ruota la vista</b> trascinando con un dito, <b>sposta/zoom</b> con due dita (mouse: tasto destro e rotella).</li>
+  <li><b>Col mouse</b>: <b>clic</b> = corpo intero · <b>Ctrl+clic</b> = faccia (di nuovo Ctrl+clic sulla stessa = tutte le facce laterali) · passando sopra uno <b>spigolo</b> si illumina, clic per selezionarlo, Ctrl o Maiusc+clic per aggiungerne altri.</li>
+  <li><b>Col dito</b>: tocca = corpo, tocca ancora = faccia, poi facce laterali. Per gli spigoli attiva «Spigoli» nella barra.</li>
+  <li><b>Schizzo sopra un pezzo</b>: seleziona una faccia piana (Ctrl+clic) e premi lo strumento Schizzo: disegni su quella faccia (i punti si agganciano anche agli angoli del pezzo) ed estrudi in fuori, oppure «Taglia nel pezzo» per scavare.</li>
+  <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
+  <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato con un piano perpendicolare a X, Y o Z. Asse, posizione del taglio e distanza tra le due metà si regolano nell'ispettore.</li>
+  <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>
+  <li><b>Corpi separati</b>: ogni oggetto resta un corpo a sé. Si uniscono solo se premi «Aggiungi al pezzo». Nell'anteprima ogni parte ha il suo colore; i fori tolgono materiale dai corpi che attraversano.</li>
+  <li><b>Aggiungere sopra</b>: seleziona una faccia e poi tocca una forma nella barra: il nuovo oggetto nasce appoggiato e centrato su quella faccia.</li>
+  <li><b>Rotellina</b>: con uno spigolo selezionato, gira la rotellina del mouse sopra lo spigolo per aumentare o ridurre il raccordo/smusso. Tasto <b>C</b> passa da raccordo a smusso.</li>
+  <li><b>Sposta su</b>: seleziona una faccia, premi «Sposta su…» e tocca la faccia dell'altro oggetto: il primo si appoggia centrato sopra. Con «aggiungi al pezzo» i due diventano un unico pezzo che si muove insieme.</li>
+  <li><b>Trascina la freccia blu</b> per allungare o accorciare il pezzo da quella faccia (push/pull), oppure scrivi il valore nell'ispettore.</li>
+  <li><b>Foro</b>: attiva «Foro» su un corpo e verrà sottratto dal pezzo. Usa <b>Anteprima</b> per vedere il risultato di stampa.</li>
+  <li><b>Schizzo</b>: tocca punti sul piano (aggancio alla griglia), poi «Estrudi».</li>
+  <li><b>AI</b>: seleziona una faccia e scrivi, ad esempio, «portala a 5 mm di larghezza, 4 di lunghezza e spessore 3». L'AI adatta tutto il pezzo, fori compresi. Puoi anche chiedere oggetti nuovi: «crea un supporto per telefono».</li>
+  <li><b>Esporta</b> da ☰: ottieni uno .zip con l'STL pronto per lo slicer.</li>
+ </ul>
+ <div class="row" style="justify-content:flex-end"><button class="btn pri" data-close>Ho capito</button></div>
+</div></div>
+
+<script>
+setTimeout(()=>{if(!window.__f3ok){const t=document.getElementById('toast');t.style.display='block';t.textContent='Il motore 3D non si è caricato. Controlla la connessione e ricarica la pagina.'}},20000);
+</script>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+ "three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js",
+ "three-bvh-csg":"https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.16/build/index.module.js"
+}}
+</script>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>
