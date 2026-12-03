@@ -36,6 +36,9 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 - Booleane e anteprima: `computeParts`, `previewMesh` (sbalzi), export `stlBinary` + `zip`.
 - AI: `PROMPT` + `selContext()` → `sample.json(...)` → `sanitize()` del modello restituito.
 - Undo/redo: `commit(fn)` salva lo snapshot prima della modifica; `changed()` ridisegna tutto e salva in localStorage (`f3proj`).
+- Render su richiesta: il loop disegna solo se `dirty`. Chi cambia la scena fuori da `sync`/`updateGizmos`/`changed` deve chiamare `invalidate()`.
+- Memoria GPU: per svuotare un gruppo di helper usa `clearGroup(g)` (libera le geometrie); materiali degli helper condivisi in `M`, sfera unitaria `DOT` + `marker()`. `gcache` è LRU (200 voci) e libera le geometrie scartate.
+- Booleane: `computeParts` tiene in `partCache` il risultato CSG di ogni parte (chiave = forma e posizione dei corpi e dei fori che la toccano), così si ricalcola solo la parte modificata.
 
 ## Verifica
 

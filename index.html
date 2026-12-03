@@ -15,6 +15,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#e6e9ed,#16191d);--panel:light-dark(#ffffffee,#23272ded);--ink:light-dark(#15181c,#eef1f4);--mute:light-dark(#5d6670,#9aa4ae);--line:light-dark(#d5dae0,#363c44);--acc:#2f6bff;--acc2:light-dark(#e8efff,#1f2b4a);--hole:#e5484d;--ok:#1a9a5b;--warn:#d97706}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -254,7 +255,7 @@ button{cursor:pointer}
   <li><b>Ruota la vista</b> trascinando con un dito, <b>sposta/zoom</b> con due dita (mouse: tasto destro e rotella).</li>
   <li><b>Col mouse</b>: <b>clic</b> = corpo intero · <b>Ctrl+clic</b> = faccia (di nuovo Ctrl+clic sulla stessa = tutte le facce laterali) · passando sopra uno <b>spigolo</b> si illumina, clic per selezionarlo, Ctrl o Maiusc+clic per aggiungerne altri.</li>
   <li><b>Col dito</b>: tocca = corpo, tocca ancora = faccia, poi facce laterali. Per gli spigoli attiva «Spigoli» nella barra.</li>
-  <li><b>Schizzo sopra un pezzo</b>: seleziona una faccia piana (Ctrl+clic) e premi lo strumento Schizzo: disegni su quella faccia (i punti si agganciano anche agli angoli del pezzo) ed estrudi in fuori, oppure «Taglia nel pezzo» per scavare.</li>
+  <li><b>Schizzo</b>: tocca punti sul piano (aggancio alla griglia), poi «Estrudi». Con una faccia piana selezionata (Ctrl+clic) disegni su quella faccia (i punti si agganciano anche agli angoli del pezzo) ed estrudi in fuori, oppure «Taglia nel pezzo» per scavare.</li>
   <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
   <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato con un piano perpendicolare a X, Y o Z. Asse, posizione del taglio e distanza tra le due metà si regolano nell'ispettore.</li>
   <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>
@@ -264,7 +265,6 @@ button{cursor:pointer}
   <li><b>Sposta su</b>: seleziona una faccia, premi «Sposta su…» e tocca la faccia dell'altro oggetto: il primo si appoggia centrato sopra. Con «aggiungi al pezzo» i due diventano un unico pezzo che si muove insieme.</li>
   <li><b>Trascina la freccia blu</b> per allungare o accorciare il pezzo da quella faccia (push/pull), oppure scrivi il valore nell'ispettore.</li>
   <li><b>Foro</b>: attiva «Foro» su un corpo e verrà sottratto dal pezzo. Usa <b>Anteprima</b> per vedere il risultato di stampa.</li>
-  <li><b>Schizzo</b>: tocca punti sul piano (aggancio alla griglia), poi «Estrudi».</li>
   <li><b>AI</b>: seleziona una faccia e scrivi, ad esempio, «portala a 5 mm di larghezza, 4 di lunghezza e spessore 3». L'AI adatta tutto il pezzo, fori compresi. Puoi anche chiedere oggetti nuovi: «crea un supporto per telefono».</li>
   <li><b>Esporta</b> da ☰: ottieni uno .zip con l'STL pronto per lo slicer.</li>
  </ul>
