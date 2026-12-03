@@ -20,7 +20,7 @@ Poi apri http://localhost:5173
 ## Funzioni
 
 - Primitive: parallelepipedo, cilindro, tubo, sfera, cono, prisma, cuneo, toro
-- Schizzo + estrusione, sul piano di stampa o su una faccia piana di un pezzo (anche come scasso)
+- Schizzo sul piano di stampa o su una faccia piana: rette e curve di Bézier, punti e maniglie modificabili, coordinate o lunghezza/angolo, forme (rettangolo, cerchio, poligono, asola), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
 - Selezione: clic = corpo, Ctrl+clic = faccia, spigoli evidenziati al passaggio del mouse
 - Push/pull delle facce con la freccia, raccordi e smussi sui singoli spigoli (anche con la rotellina)
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
