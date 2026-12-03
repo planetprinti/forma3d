@@ -55,15 +55,24 @@ const meshStore = {};
 const S = {
   nodes: [], sel: null, face: null, edges: [], level: 'body', tool: 'select', filt: 'auto', preview: false, mode: null,
   bed: store.get('f3bed', { x: 220, y: 220, z: 250 }), snap: store.get('f3snap', 1), dens: store.get('f3dens', 1.24),
-  undo: [], redo: [], ai: [], measure: []
+  undo: [], redo: [], ai: [], measure: [], msel: []
 };
 const snapshot = () => JSON.stringify({ n: S.nodes, name: $('#pname').value });
 function pushUndo(snap) { S.undo.push(snap ?? snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
-function clearSel() { S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; }
-function restore(str) { const o = JSON.parse(str); S.nodes = o.n; $('#pname').value = o.name || ''; if (!S.nodes.find(n => n.id === S.sel)) clearSel(); changed(); }
+function clearSel() { S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; }
+function restore(str) { const o = JSON.parse(str); S.nodes = o.n; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const node = id => S.nodes.find(n => n.id === id);
 const groupOf = n => n?.g ? S.nodes.filter(x => x.g === n.g) : n ? [n] : [];
+/* selezione multipla: S.msel = id dei corpi scelti (≥ 2), S.sel = l'ultimo scelto. Con un solo corpo si torna alla selezione normale. */
+const isMulti = () => S.msel.length > 1;
+const selIds = () => isMulti() ? S.msel : S.sel ? [S.sel] : [];
+function selMoveSet() { const out = new Set(); selIds().forEach(id => groupOf(node(id)).forEach(x => out.add(x))); return [...out]; }   // ciò che si muove insieme: i corpi scelti e i loro pezzi
+function setMulti(ids) { ids = [...new Set(ids)].filter(id => node(id)); clearSel(); if (ids.length === 1) S.sel = ids[0]; else if (ids.length) { S.msel = ids; S.sel = ids[ids.length - 1]; } }
+function copySet(list, M, suffix) {   // copia mantenendo separati i pezzi diversi
+  const by = new Map(); list.forEach(x => { const k = x.g || x.id; if (!by.has(k)) by.set(k, []); by.get(k).push(x); });
+  return [...by.values()].flatMap(ms => copyGroup(ms, M, suffix));
+}
 
 /* ============ descrizione geometrica ============ */
 /* prof = profilo 2D (antiorario) estruso lungo Z di h, centrato; map porta lo spazio profilo nello spazio del corpo.
@@ -519,6 +528,7 @@ function holeMat(sel) { const k = 'hole' + sel; return matCache[k] ||= new THREE
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b1f24, transparent: true, opacity: .55 });
 const edgeMatHole = new THREE.LineBasicMaterial({ color: 0xb4232a, transparent: true, opacity: .7 });
 function selLevelOf(n) {
+  if (isMulti()) { if (S.msel.includes(n.id)) return 2; return n.g && S.msel.some(id => node(id)?.g === n.g) ? 1 : 0; }
   const s = node(S.sel); if (!s) return 0;
   if (n.id === s.id) return S.level === 'body' || S.level === 'part' ? 2 : 1;
   if (s.g && n.g === s.g) return S.level === 'part' ? 2 : 1;
@@ -555,6 +565,14 @@ function updateGizmos() {
   const n = node(S.sel); const m = n && meshById[n.id];
   if (!m || S.preview) return;
   m.updateMatrixWorld();
+  if (isMulti()) {
+    if (S.tool === 'move' || S.tool === 'rotate') {
+      const ms = selMoveSet(); pivot.position.copy(modelBox(true, ms).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
+      const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
+      tc.setMode(S.tool === 'move' ? 'translate' : 'rotate'); tc.attach(pivot);
+    }
+    return;
+  }
   for (const id of S.edges) { const t = edgeTube(n, id, edgeSelMat, 1); if (t) { t.renderOrder = 998; edgeOverlay.add(t); } }
   if (S.face) { const fi = faceInfo(n, S.face); faceOverlay = new THREE.Mesh(fi.og, faceMat); faceOverlay.renderOrder = 5; m.add(faceOverlay);
     if (S.tool === 'select' && canPush(n, S.face)) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
@@ -671,9 +689,25 @@ function levelChips(n) {
   L.push(['body', 'Corpo']); if (n.g) L.push(['part', `Pezzo (${groupOf(n).length})`]);
   return `<div class="lv">${L.map(([k, t]) => `<button data-lv="${k}" class="${S.level === k ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
 }
+function renderMultiPanel(el) {
+  const ns = S.msel.map(node).filter(Boolean), ms = selMoveSet(), sz = boxSize(modelBox(true, ms)).map(r2), allHole = ns.every(x => x.hole), anyG = ns.some(x => x.g);
+  const extra = ms.length - ns.length;
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${ns.length} oggetti selezionati</h3><div class="sub" style="margin:0">Ingombro ${sz.map(fmt).join(' × ')} mm${extra ? ` · si muovono anche ${extra} corpi dei loro pezzi` : ''}</div></div><button class="ib" data-act="desel" title="Deseleziona (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <div class="list">${ns.map(x => `<div style="display:flex;align-items:center"><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Seleziona solo questo"><span class="dot" style="background:${x.hole ? 'var(--hole)' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.hole ? '<em>FORO</em>' : ''}</button><button class="kx" data-unsel="${esc(x.id)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
+  <h4>Sposta di (mm)</h4>
+  <div class="grid3">${[0, 1, 2].map(i => `<div class="fld"><label>${'XYZ'[i]}</label><input type="number" inputmode="decimal" step="1" id="mv${i}" value="0"></div>`).join('')}</div>
+  <div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="m-move">Sposta</button></div>
+  <div class="row" style="align-items:flex-end;margin-top:6px"><div class="fld" style="width:110px"><label>Passo frecce mm</label><input type="number" inputmode="decimal" step="0.1" min="0.01" data-k="step" value="${S.step}"></div><p class="hint" style="flex:1;margin:0 0 4px">Le frecce e il gizmo Sposta/Ruota muovono tutti gli oggetti scelti insieme.</p></div>
+  ${allHole ? '' : `<h4>Colore</h4><div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
+  <h4>Azioni</h4>
+  <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}<button class="btn sm" data-act="m-hole">${allHole ? 'Rendi solidi' : 'Rendi fori'}</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
+  <p class="hint">Alt+clic su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
+}
 function renderInspector() {
   const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
+  if (isMulti()) { renderMultiPanel(el); return; }
   if (!n) {
     const sz = boxSize(modelBox()).map(r2);
     const groups = {}; S.nodes.forEach(x => { if (x.g) (groups[x.g] ||= []).push(x); }); const gIdx = Object.keys(groups);
@@ -812,10 +846,26 @@ function arrayCirc(n, count, R, a0, keep, rotate) {
 }
 function duplicateSel() {
   const n = node(S.sel); if (!n) { toast('Seleziona prima cosa duplicare'); return; }
+  if (isMulti()) {
+    const ms = selMoveSet(), w = modelBox(true, ms), copies = copySet(ms, new THREE.Matrix4().makeTranslation(r2(w.max.x - w.min.x + 5), 0, 0), ' copia');
+    commit(() => { S.nodes.push(...copies); setMulti(S.msel.map(id => copies[ms.findIndex(x => x.id === id)]?.id)); }); return;
+  }
   const ms = groupOf(n), w = modelBox(true, ms), copies = copyGroup(ms, new THREE.Matrix4().makeTranslation(r2(w.max.x - w.min.x + 5), 0, 0), ' copia');
   commit(() => { S.nodes.push(...copies); clearSel(); S.sel = copies[ms.indexOf(n)].id; });
 }
-function deleteSel() { const n = node(S.sel); if (n) commit(() => { unjoin(n); S.nodes = S.nodes.filter(x => x !== n); clearSel(); }); }
+function deleteSel() {
+  const del = selIds().map(node).filter(Boolean); if (!del.length) return;
+  commit(() => { del.forEach(unjoin); S.nodes = S.nodes.filter(x => !del.includes(x)); clearSel(); });
+  if (del.length > 1) toast(`${del.length} oggetti eliminati`);
+}
+function toggleHoleSel() { const ns = selIds().map(node).filter(Boolean); if (!ns.length) return; const v = !ns.every(x => x.hole); commit(() => ns.forEach(x => x.hole = v)); }
+function joinSel() {   // unisce in un unico pezzo tutti i corpi scelti (solo su richiesta esplicita)
+  const ms = selMoveSet(); if (ms.length < 2) return;
+  commit(() => { const g = ms.find(x => x.g)?.g || 'p' + uid().slice(1); ms.forEach(x => x.g = g); });
+  toast('Uniti in un pezzo: ora si muovono insieme');
+}
+function unjoinSel() { const ns = selIds().map(node).filter(x => x?.g); if (!ns.length) return; commit(() => ns.forEach(unjoin)); toast('Separati dai loro pezzi'); }
+function selectAll() { if (S.tool === 'sketch') return; const ids = S.nodes.filter(n => !n.cut).map(n => n.id); setMulti(ids); changed(); if (ids.length > 1) toast(`${ids.length} oggetti selezionati`); }
 function joinInto(list, target) { const g = target.g || ('p' + uid().slice(1)); target.g = g; list.forEach(x => x.g = g); }
 function unjoin(n) { const g = n.g; if (!g) return; delete n.g; const rest = S.nodes.filter(x => x.g === g); if (rest.length === 1) delete rest[0].g; }
 function baseOf(n) {
@@ -852,6 +902,7 @@ function splitPart(n, axis, at, gap) {
 }
 function splitSel() {
   const n = node(S.sel); if (!n) { toast('Seleziona prima il corpo da dividere'); return; }
+  if (isMulti()) { toast('Dividi lavora su un oggetto alla volta: selezionane uno solo'); return; }
   let ax = store.get('f3sax', 'auto');
   if (ax === 'auto') { const s = modelBox(true, groupOf(n)).getSize(V3()); ax = s.x >= s.y && s.x >= s.z ? 'x' : s.y >= s.z ? 'y' : 'z'; }
   splitPart(n, ax, store.get('f3sat', 0), store.get('f3sgap', 2));
@@ -861,6 +912,10 @@ $('#tSplit').onclick = splitSel;
 /* porta sul piano */
 function layOnBed() {
   const n = node(S.sel);
+  if (isMulti()) {   // ogni pezzo scelto si appoggia sul piano per conto suo
+    const seen = new Set(); commit(() => selMoveSet().forEach(x => { const k = x.g || x.id; if (!seen.has(k)) { seen.add(k); dropNodes(groupOf(x)); } }));
+    toast('Oggetti appoggiati sul piano'); return;
+  }
   if (!n) { if (!S.nodes.length) return; commit(dropAll); toast('Tutto appoggiato sul piano di stampa'); return; }
   const ms = groupOf(n); const useFace = S.face && S.face !== 'sides';
   commit(() => {
@@ -923,7 +978,7 @@ function fixNode(n) {
   return c;
 }
 function fixImperfections() {
-  const n = node(S.sel); const list = n ? groupOf(n) : S.nodes; if (!list.length) return;
+  const n = isMulti() ? null : node(S.sel); const list = isMulti() ? selMoveSet() : n ? groupOf(n) : S.nodes; if (!list.length) return;
   const snap = snapshot(); let c = 0;
   list.forEach(x => c += fixNode(x));
   const b = modelBox(false, list.filter(x => !x.hole)); if (!b.isEmpty() && Math.abs(b.min.z) > 1e-6 && Math.abs(b.min.z) < 0.5) { list.forEach(x => x.pos[2] = r2(x.pos[2] - b.min.z)); c++; }
@@ -960,7 +1015,7 @@ $('#insp').addEventListener('change', e => {
   if (k.startsWith('arr.')) { store.set({ n: 'f3arrN', x: 'f3arrX', y: 'f3arrY' }[k[4]], parseFloat(t.value) || 0); return; }
   if (k.startsWith('cir.')) { store.set({ n: 'f3cirN', r: 'f3cirR', a: 'f3cirA' }[k[4]], parseFloat(t.value) || 0); return; }
   if (k === 'step') { setStep(parseFloat(t.value)); return; }
-  const n = node(S.sel); if (!n) return;
+  const n = node(S.sel); if (!n || isMulti()) return;
   commit(() => {
     if (k === 'name') n.name = t.value.slice(0, 40) || n.name;
     else if (k === 'hole') n.hole = t.checked;
@@ -974,6 +1029,16 @@ $('#insp').addEventListener('click', e => {
   if (S.tool === 'sketch') { sketchPanelClick(t); return; }
   if (t.dataset.pick) { clearSel(); S.sel = t.dataset.pick; changed(); return; }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
+  if (isMulti()) {
+    const a = t.dataset.act, ns = S.msel.map(node).filter(Boolean);
+    if (t.dataset.unsel) { setMulti(S.msel.filter(id => id !== t.dataset.unsel)); changed(); }
+    else if (t.dataset.color) commit(() => ns.forEach(x => x.color = t.dataset.color));
+    else if (a === 'desel') { clearSel(); changed(); }
+    else if (a === 'm-move') { const d = [0, 1, 2].map(i => parseFloat($('#mv' + i).value) || 0); if (d.some(Boolean)) commit(() => selMoveSet().forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i])))); }
+    else if (a === 'm-join') joinSel(); else if (a === 'm-unjoin') unjoinSel(); else if (a === 'm-hole') toggleHoleSel();
+    else if (a === 'bed') layOnBed(); else if (a === 'dup') duplicateSel(); else if (a === 'fix') fixImperfections(); else if (a === 'del') deleteSel();
+    return;
+  }
   const n = node(S.sel);
   if (t.dataset.lv && n) { setLevel(n, t.dataset.lv); return; }
   if (t.dataset.color && n) { commit(() => n.color = t.dataset.color); return; }
@@ -1023,10 +1088,12 @@ function setLevel(n, lv) {
 function setTool(t) {
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
+  if (t === 'area' && S.tool !== 'area') S.areaBack = ['move', 'rotate'].includes(S.tool) ? S.tool : 'select';
   S.tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t === 'sketch') startSketch();
   if (t === 'measure') toast('Tocca due punti per misurare la distanza');
+  if (t === 'area') toast('Trascina un riquadro: si selezionano gli oggetti che tocca (Maiusc = aggiungi)');
   if (t === 'move' || t === 'rotate') toast('Le parti unite in un pezzo si muovono insieme');
   updateGizmos();
 }
@@ -1482,10 +1549,14 @@ function pickEdge(e, hit, onlyId, onlyEdges) {
   }
   return best;
 }
-let down = null, drag = null;
+let down = null, drag = null, marq = null;
 canvas.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY }; tcWasDragging = false;
   if (S.tool === 'sketch' && e.isPrimary && skPointerDown(e)) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); return; }
+  if (e.isPrimary && e.button === 0 && !S.preview && !S.mode && !tc.axis && (S.tool === 'area' || (e.altKey && ['select', 'move', 'rotate'].includes(S.tool)))) {
+    marq = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, on: false, mouse: e.pointerType === 'mouse' };
+    orbit.enabled = false; canvas.setPointerCapture(e.pointerId); clearHover(); return;
+  }
   if (arrow.visible && S.tool === 'select' && e.isPrimary && !S.mode) {
     setRay(e); const h = ray.intersectObject(arrow, true)[0];
     if (h) {
@@ -1508,6 +1579,11 @@ function edgeTube(n, eid, mat, radMul) {
 }
 canvas.addEventListener('pointermove', e => {
   if (S.tool === 'sketch') { skPointerMove(e); return; }
+  if (marq) {
+    marq.x1 = e.clientX; marq.y1 = e.clientY; marq.on ||= Math.hypot(marq.x1 - marq.x0, marq.y1 - marq.y0) > 7;
+    const el = $('#marq'); if (marq.on) Object.assign(el.style, { display: 'block', left: Math.min(marq.x0, marq.x1) + 'px', top: Math.min(marq.y0, marq.y1) + 'px', width: Math.abs(marq.x1 - marq.x0) + 'px', height: Math.abs(marq.y1 - marq.y0) + 'px' });
+    return;
+  }
   if (!drag && e.pointerType === 'mouse' && !e.buttons && !S.preview && !S.mode && ['select', 'move', 'rotate'].includes(S.tool) && S.filt !== 'face') {
     if (!hoverRAF) hoverRAF = requestAnimationFrame(() => {
       hoverRAF = 0; setRay(e); const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
@@ -1527,14 +1603,54 @@ canvas.addEventListener('pointermove', e => {
   const fi = S.face ? faceInfo(nn, S.face) : null; invalidate(); labels.drag = { at: arrowState.c.clone(), text: `${delta >= 0 ? '+' : ''}${fmt(delta)} mm${fi && !fi.group ? ' → spessore ' + fmt(fi.t) : ''}` };
 });
 canvas.addEventListener('pointerleave', clearHover);
+canvas.addEventListener('pointercancel', () => { if (marq) { marq = null; $('#marq').style.display = 'none'; orbit.enabled = true; } });
 canvas.addEventListener('pointerup', e => {
   if (skDrag) { orbit.enabled = true; skPointerUp(e); down = null; return; }
+  if (marq) {
+    const m = marq; marq = null; $('#marq').style.display = 'none'; orbit.enabled = true;
+    if (m.on) { down = null; marqueeSelect(m); return; }
+  }
   if (drag) { orbit.enabled = true; labels.drag = null; if (drag.delta) pushUndo(drag.snap); drag = null; changed(); down = null; return; }
   if (!down || tcWasDragging) { down = null; return; }
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
   if (moved > 7) return;
   setRay(e); onTap(e);
 });
+/* selezione a riquadro: prende ogni corpo che il riquadro tocca, anche solo in parte */
+function marqueeSelect(m) {
+  const R = canvas.getBoundingClientRect(), x0 = Math.min(m.x0, m.x1) - R.left, x1 = Math.max(m.x0, m.x1) - R.left, y0 = Math.min(m.y0, m.y1) - R.top, y1 = Math.max(m.y0, m.y1) - R.top;
+  const W = R.width, H = R.height, v = V3();
+  const px = (p, mw) => { v.copy(p).applyMatrix4(mw).project(camera); return v.z > 1 || v.z < -1 ? null : [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]; };
+  const inR = q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+  const segHits = (a, b) => {   // il segmento ab attraversa il riquadro? (Liang–Barsky)
+    let t0 = 0, t1 = 1; const dx = b[0] - a[0], dy = b[1] - a[1];
+    for (const [p, q] of [[-dx, a[0] - x0], [dx, x1 - a[0]], [-dy, a[1] - y0], [dy, y1 - a[1]]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return true;
+  };
+  const inTri = (q, a, b, c) => { const s = (p1, p2, p3) => (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1]); const d1 = s(q, a, b), d2 = s(q, b, c), d3 = s(q, c, a); return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); };
+  const corner = [x0, y0];
+  const hits = [];
+  for (const n of S.nodes) {
+    const mesh = meshById[n.id]; if (!mesh || n.cut) continue; mesh.updateMatrixWorld(); const mw = mesh.matrixWorld, g = mesh.geometry;
+    if (!g.boundingBox) g.computeBoundingBox(); const bb = g.boundingBox; let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, behind = false;
+    for (let i = 0; i < 8; i++) { const q = px(V3(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z), mw); if (!q) { behind = true; continue; } bx0 = Math.min(bx0, q[0]); bx1 = Math.max(bx1, q[0]); by0 = Math.min(by0, q[1]); by1 = Math.max(by1, q[1]); }
+    if (!behind && (bx1 < x0 || bx0 > x1 || by1 < y0 || by0 > y1)) continue;          // proiezione lontana dal riquadro
+    if (!behind && bx0 >= x0 && bx1 <= x1 && by0 >= y0 && by1 <= y1) { hits.push(n.id); continue; }   // tutto dentro
+    const pos = g.attributes.position, idx = g.index, T = idx ? idx.count / 3 : pos.count / 3, P = new THREE.Vector3();
+    const at = k => { const i = idx ? idx.getX(k) : k; return px(P.fromBufferAttribute(pos, i), mw); };
+    for (let t = 0; t < T; t++) {
+      const a = at(3 * t), b = at(3 * t + 1), c = at(3 * t + 2); if (!a || !b || !c) continue;
+      if (inR(a) || inR(b) || inR(c) || segHits(a, b) || segHits(b, c) || segHits(c, a) || inTri(corner, a, b, c)) { hits.push(n.id); break; }
+    }
+  }
+  const ids = m.add ? [...new Set([...selIds(), ...hits])] : hits;
+  if (S.tool === 'area') setTool(S.areaBack || 'select');
+  setMulti(ids); changed(); if (ids.length) openInsp();
+  toast(ids.length ? `${ids.length} ${ids.length === 1 ? 'oggetto selezionato' : 'oggetti selezionati'}` + (ids.length > 1 && m.mouse ? ' · Alt+clic per aggiungere o togliere' : '') : 'Nessun oggetto nel riquadro');
+}
 function onTap(e) {
   if (S.tool === 'sketch') { sketchTap(e); return; }
   const hits = ray.intersectObjects(S.preview ? resultGroup.children : bodies.children, false);
@@ -1548,6 +1664,11 @@ function onTap(e) {
     else { endMode(); commit(() => { joinInto(groupOf(src), tgt); S.level = 'part'; S.face = null; S.edges = []; }); toast('Aggiunto al pezzo: ora si muovono insieme'); }
     return;
   }
+  if (e.altKey) {                                                     // Alt+clic: aggiunge o toglie dalla selezione multipla
+    if (!h) return; const id = h.object.userData.id, cur = selIds();
+    setMulti(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]); clearHover(); changed(); openInsp(); return;
+  }
+  if (isMulti()) clearSel();
   const mouse = e.pointerType === 'mouse', ctrl = e.ctrlKey || e.metaKey, add = ctrl || e.shiftKey;
   // spigoli: col mouse quando sono illuminati sotto il puntatore, col dito con il filtro «Spigoli»
   if (S.filt !== 'face') {
@@ -1648,19 +1769,19 @@ function keyName(e) {
 }
 const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
 const ACTIONS = [
-  ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')],
+  ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
     ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()]]],
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
-    ['hole', 'Foro sì/no', () => { const n = node(S.sel); if (n) commit(() => n.hole = !n.hole); }], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['fix', 'Correggi imperfezioni', fixImperfections],
+    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['fix', 'Correggi imperfezioni', fixImperfections],
     ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
   ['App', [['desk', 'Scrivania dei progetti', () => openDesk()], ['keys', 'Tasti rapidi', () => openKeys()], ['help', 'Guida', () => $('#bHelp').click()]]]
 ];
 const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
-const COMMON = { 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
+const COMMON = { all: ['Ctrl+A'], area: ['A'], 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
   'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'] };
 const PRESETS = {
   predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
@@ -1693,9 +1814,9 @@ function nudge(dir) {
   const n = node(S.sel); if (!n || S.preview) { toast('Seleziona prima un oggetto da spostare'); return; }
   const d = dir === 'zu' ? [0, 0, 1] : dir === 'zd' ? [0, 0, -1] : [...screenAxis(dir, V3(1, 0, 0), V3(0, 1, 0)), 0];
   const now = Date.now(); if (now - nudgeT > 1000) pushUndo(); nudgeT = now;   // pressioni ravvicinate = un solo passo di annulla
-  const ms = groupOf(n); ms.forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i] * S.step)));
+  const ms = isMulti() ? selMoveSet() : groupOf(n); ms.forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i] * S.step)));
   changed();
-  const c = modelBox(true, ms).getCenter(V3()); labels.drag = { at: c, text: `${'XYZ'[d.findIndex(v => v)]} ${d.find(v => v) > 0 ? '+' : '−'}${fmt(S.step)} mm → X ${fmt(n.pos[0])} · Y ${fmt(n.pos[1])} · Z ${fmt(n.pos[2])}` };
+  const c = modelBox(true, ms).getCenter(V3()); labels.drag = { at: c, text: `${'XYZ'[d.findIndex(v => v)]} ${d.find(v => v) > 0 ? '+' : '−'}${fmt(S.step)} mm` + (isMulti() ? ` · ${S.msel.length} oggetti` : ` → X ${fmt(n.pos[0])} · Y ${fmt(n.pos[1])} · Z ${fmt(n.pos[2])}`) };
   clearTimeout(nudgeLblT); nudgeLblT = setTimeout(() => { labels.drag = null; invalidate(); }, 1200); invalidate();
 }
 
@@ -2022,6 +2143,7 @@ REGOLE DI MODIFICA
 RISPOSTA: solo JSON, senza testo attorno:
 {"nodes":[ ...TUTTI i corpi del modello dopo la modifica... ],"message":"1-3 frasi in italiano: cosa hai cambiato, con le misure finali principali"}`;
 function selContext() {
+  if (isMulti()) return `Selezione multipla: ${S.msel.map(id => { const x = node(id); return x ? `"${x.id}" ("${x.name}", ${x.type})` : ''; }).filter(Boolean).join(', ')}. La richiesta riguarda questi corpi.`;
   const n = node(S.sel); if (!n) return 'Nessun corpo selezionato: la richiesta riguarda tutto il pezzo (o un oggetto nuovo).';
   let s = `Corpo selezionato: id "${n.id}" ("${n.name}", ${n.type})${n.g ? `, parte del pezzo g="${n.g}" (${groupOf(n).length} corpi)` : ''}. Livello di selezione: ${{ edge: 'spigoli', face: 'faccia', group: 'tutte le facce laterali', body: 'corpo intero', part: 'pezzo intero' }[S.level]}.`;
   if (S.edges.length) s += `\nSpigoli selezionati: ${S.edges.join(', ')}.`;
@@ -2062,7 +2184,7 @@ RICHIESTA DELL'UTENTE: ${q}`;
       ns.forEach(x => { const o = node(x.id); if (o?.sk && x.type === 'extrude' && JSON.stringify(o.pts) === JSON.stringify(x.pts)) x.sk = o.sk; });
       if (!ns.length && S.nodes.length) throw { code: 'empty_model' };
       pushUndo();
-      const keep = ns.find(n => n.id === S.sel); S.nodes = ns; if (!keep) clearSel(); else { if (S.face && S.face !== 'sides' && !faceIds(keep).includes(S.face)) S.face = null; const E = geoOf(keep).E.map(x => x.id); S.edges = S.edges.filter(x => E.includes(x)); if (!S.edges.length && S.level === 'edge') S.level = 'body'; }
+      const keep = ns.find(n => n.id === S.sel), mk = S.msel.filter(id => ns.some(n => n.id === id)); S.nodes = ns; if (mk.length > 1) setMulti(mk); else if (!keep) clearSel(); else { if (S.face && S.face !== 'sides' && !faceIds(keep).includes(S.face)) S.face = null; const E = geoOf(keep).E.map(x => x.id); S.edges = S.edges.filter(x => E.includes(x)); if (!S.edges.length && S.level === 'edge') S.level = 'body'; }
       S.isSample = false; changed(); if (b.isEmpty()) setView('iso');
       aiSay(msg || 'Modifica applicata.', true);
     } else aiSay(msg || 'Non ho modificato il pezzo.', false);

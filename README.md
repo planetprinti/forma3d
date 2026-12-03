@@ -22,6 +22,7 @@ Poi apri http://localhost:5173
 - Primitive: parallelepipedo, cilindro, tubo, sfera, cono, prisma, cuneo, toro
 - Schizzo sul piano di stampa o su una faccia piana: rette e curve di Bézier, punti e maniglie modificabili, coordinate o lunghezza/angolo, forme (rettangolo, cerchio, poligono, asola), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
 - Selezione: clic = corpo, Ctrl+clic = faccia, spigoli evidenziati al passaggio del mouse
+- Selezione multipla: Alt+clic aggiunge o toglie un oggetto, Alt+trascina (o lo strumento Riquadro) seleziona gli oggetti che il riquadro tocca, Ctrl+A tutto; gli oggetti scelti si spostano, colorano, duplicano, eliminano o uniscono insieme
 - Push/pull delle facce con la freccia, raccordi e smussi sui singoli spigoli (anche con la rotellina)
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
 - Sposta su (appoggia una faccia su un'altra), Porta sul piano, Dividi, Correggi imperfezioni

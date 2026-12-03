@@ -53,6 +53,7 @@ button{cursor:pointer}
  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20L16 8M14 6l4 4M18 3v3M16.5 4.5h3M21 9v2M20 10h2M10 3v2M9 4h2"/></symbol>
  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.2 8.2L20 20M8.2 15.8L20 4"/></symbol>
  <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="7.5" height="7" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="3" y="14" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="14" width="7.5" height="6" rx="1.5"/></symbol>
+ <symbol id="i-area" viewBox="0 0 24 24"><path d="M3 6V4.5A1.5 1.5 0 0 1 4.5 3H6M10 3h3M17 3h.5A1.5 1.5 0 0 1 19 4.5V6M3 10v3M3 17v.5A1.5 1.5 0 0 0 4.5 19H6M10 19h1"/><path d="M13 12l8 3.5-3.4 1.1L16.5 20z"/></symbol>
  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 1-1 1.7M12 17h.01"/></symbol>
 </svg>
 
@@ -160,6 +161,7 @@ button{cursor:pointer}
    <button class="ib on" data-tool="select" title="Seleziona corpo / faccia"><svg class="ic"><use href="#i-sel"/></svg></button>
    <button class="ib" data-tool="move" title="Sposta"><svg class="ic"><use href="#i-move"/></svg></button>
    <button class="ib" data-tool="rotate" title="Ruota"><svg class="ic"><use href="#i-rot"/></svg></button>
+   <button class="ib" data-tool="area" title="Selezione a riquadro: prende gli oggetti che tocca (col mouse anche Alt+trascina; Alt+clic aggiunge o toglie un oggetto)"><svg class="ic"><use href="#i-area"/></svg></button>
    <div class="sep"></div>
    <button class="ib filt on" data-filt="auto" title="Selezione automatica: facce, o spigoli se tocchi vicino a un bordo">Auto</button>
    <button class="ib filt" data-filt="face" title="Seleziona solo facce">Facce</button>
@@ -246,6 +248,8 @@ button{cursor:pointer}
 .key:hover{border-color:var(--acc)}.key.cap{background:var(--acc);border-color:var(--acc);color:#fff}
 .kx{border:0;background:transparent;color:var(--mute);width:24px;height:32px;font-size:16px}.kx:hover{color:var(--hole)}
 </style>
+<div id="marq" aria-hidden="true"></div>
+<style>#marq{position:fixed;display:none;border:1.5px dashed var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);pointer-events:none;z-index:6;border-radius:2px}</style>
 <div class="modal" id="mFile"><div class="mbox">
  <h2>File</h2>
  <button class="mi" id="fStl">Esporta per stampa (STL)<small>.zip con .stl</small></button>
@@ -304,6 +308,7 @@ button{cursor:pointer}
   <li><b>Col mouse</b>: <b>clic</b> = corpo intero · <b>Ctrl+clic</b> = faccia (di nuovo Ctrl+clic sulla stessa = tutte le facce laterali) · passando sopra uno <b>spigolo</b> si illumina, clic per selezionarlo, Ctrl o Maiusc+clic per aggiungerne altri.</li>
   <li><b>Col dito</b>: tocca = corpo, tocca ancora = faccia, poi facce laterali. Per gli spigoli attiva «Spigoli» nella barra.</li>
   <li><b>Schizzo</b>: seleziona una faccia piana (Ctrl+clic) e premi lo strumento Schizzo per disegnarci sopra, oppure disegna sul piatto; durante lo schizzo Ctrl+clic su un pezzo cambia faccia. <b>Retta</b> (L): clic per aggiungere punti. <b>Curva</b> (B): clic e trascina per una curva di Bézier. Trascina punti e maniglie per correggerli (Alt = maniglie indipendenti), Maiusc blocca gli angoli a 15°, tocca il primo punto per chiudere. Nell'ispettore: punti con coordinate o lunghezza e angolo, forme (rettangolo, cerchio, poligono, asola), altezza, direzione (fuori, dentro, simmetrica) e operazione (nuovo corpo, foro, unisci al pezzo). «Crea solido 3D» (Invio) lo estrude; poi «Modifica schizzo» lo riapre.</li>
+  <li><b>Selezione multipla</b>: <b>Alt+clic</b> aggiunge o toglie un oggetto dalla selezione. <b>Alt+trascina</b> (oppure lo strumento Riquadro, tasto A, comodo col dito) disegna un riquadro e seleziona tutti gli oggetti che tocca; con Maiusc li aggiunge a quelli già scelti. Ctrl+A seleziona tutto. Gli oggetti scelti si spostano insieme con le frecce, il gizmo o «Sposta di»; dall'ispettore puoi cambiare colore, renderli fori, duplicarli, eliminarli o unirli in un pezzo.</li>
   <li><b>Velina</b>: nello schizzo, «Carica foto» mette un'immagine sul piano come carta da ricalco. Regola larghezza, posizione, rotazione e trasparenza, poi «Calibra con 2 punti»: tocca due punti di cui conosci la distanza e scrivila, così la foto ha la scala giusta.</li>
   <li><b>Frecce della tastiera</b>: spostano il corpo o il pezzo selezionato del passo impostato (campo «Passo frecce» nell'ispettore o in Tasti rapidi); PagSu/PagGiù (o Maiusc+Su/Giù) lo alzano e abbassano, Maiusc+PagSu/PagGiù moltiplicano o dividono il passo per 10. Nello schizzo spostano il punto selezionato.</li>
   <li><b>Tasti rapidi</b> (☰ → Tasti rapidi): scegli un preset (predefinito, mano sinistra, tastierino numerico) oppure clicca un tasto e premi quello che preferisci.</li>
