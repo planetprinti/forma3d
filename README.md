@@ -20,14 +20,15 @@ Poi apri http://localhost:5173
 ## Funzioni
 
 - Primitive: parallelepipedo, cilindro, tubo, sfera, cono, prisma, cuneo, toro
-- Schizzo sul piano di stampa o su una faccia piana: rette e curve di Bézier, punti e maniglie modificabili, coordinate o lunghezza/angolo, forme (rettangolo, cerchio, poligono, asola), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
+- Schizzo sul piano di stampa o su una faccia piana: rette, curve di Bézier e spline (curva morbida che passa per i punti, maniglie automatiche; doppio clic = curvo ↔ spigolo), punti e maniglie modificabili, coordinate o lunghezza/angolo, forme (rettangolo, cerchio, poligono, asola), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
 - Selezione: clic = corpo, Ctrl+clic = faccia, spigoli evidenziati al passaggio del mouse
 - Selezione multipla: Alt+clic aggiunge o toglie un oggetto, Alt+trascina (o lo strumento Riquadro) seleziona gli oggetti che il riquadro tocca, Ctrl+A tutto; gli oggetti scelti si spostano, colorano, duplicano, eliminano o uniscono insieme
+- Deforma faccia: cambia le misure (e la posizione) solo della faccia scelta, l'opposta resta uguale (cilindro → tronco di cono, parallelepipedo → tronco di piramide)
 - Push/pull delle facce con la freccia, raccordi e smussi sui singoli spigoli (anche con la rotellina)
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
 - Sposta su (appoggia una faccia su un'altra), Porta sul piano, Dividi, Correggi imperfezioni
 - Anteprima di stampa con parti colorate e sbalzi oltre 45° in rosso
-- Foto di riferimento (velina) sotto lo schizzo, con larghezza, posizione, rotazione, trasparenza e calibrazione della scala con 2 punti
+- Foto di riferimento (velina) sotto lo schizzo, con larghezza, posizione, rotazione, trasparenza e calibrazione della scala con 2 punti; ricalco automatico del contorno (tocca la forma, o «Forma principale»), con tolleranza colore e dettaglio regolabili
 - Serie lineare e circolare (numero di copie, distanza dal centro, pezzo che resta al centro con le copie attorno)
 - Spostamento con le frecce della tastiera di un passo in mm a scelta; tasti rapidi personalizzabili con preset (predefinito, mano sinistra, tastierino numerico)
 - Scrivania: ogni progetto si salva da solo nel browser (IndexedDB, con miniatura, STL importati e foto); da lì si aprono, rinominano, duplicano ed eliminano

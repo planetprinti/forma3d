@@ -93,8 +93,17 @@ function chainsOf(pts) {
 }
 const chainEnd = (ch, s, N) => { const l = ch.list[s]; return (l[l.length - 1] + 1) % N; };
 function describe(n) {
-  const D = describeRaw(n); if (D.k === 'prof') D.ch = chainsOf(D.pts); return D;
+  const D = describeRaw(n); if (D.k === 'prof') D.ch = chainsOf(D.pts);
+  if (n.tap && TAP_TYPES.includes(n.type)) { D.tap = n.tap; D.h = n.p.h; }
+  return D;
 }
+/* deformazione (rastremazione): n.tap = { t:[sx,sy,dx,dy], b:[sx,sy,dx,dy] } scala e sposta il tappo superiore (t) o inferiore (b)
+   di box, prism, extrude e tube; in mezzo la forma varia in modo lineare, la faccia opposta resta com'è. */
+const TAP_ID = [1, 1, 0, 0], TAP_TYPES = ['box', 'prism', 'extrude', 'tube'];
+function tapAt(T, z, h) { const u = Math.min(1, Math.max(0, z / h + 0.5)), b = T.b || TAP_ID, t = T.t || TAP_ID; return b.map((v, k) => v + (t[k] - v) * u); }
+function tapV(D, v) { if (D.tap) { const s = tapAt(D.tap, v.z, D.h); v.x = v.x * s[0] + s[2]; v.y = v.y * s[1] + s[3]; } return v; }
+function tapInv(D, v) { if (D.tap) { const s = tapAt(D.tap, v.z, D.h); v.x = (v.x - s[2]) / Math.max(1e-6, s[0]); v.y = (v.y - s[3]) / Math.max(1e-6, s[1]); } return v; }
+function tapGeo(g, D) { const a = g.attributes.position, v = V3(); for (let i = 0; i < a.count; i++) { tapV(D, v.fromBufferAttribute(a, i)); a.setXYZ(i, v.x, v.y, v.z); } a.needsUpdate = true; return g; }
 function describeRaw(n) {
   const p = n.p;
   switch (n.type) {
@@ -275,6 +284,7 @@ function buildGeo(n, D) {
   else if (n.type === 'torus') { g = new THREE.TorusGeometry(p.R, Math.min(p.r, p.R * 0.99), 24, 72); smooth = false; }
   else if (n.type === 'mesh') { const m = meshStore[n.mid]; g = m ? m.geo.clone().scale(p.sx, p.sy, p.sz) : new THREE.BoxGeometry(1, 1, 1); smooth = false; }
   else g = new THREE.BoxGeometry(10, 10, 10);
+  if (D.tap) { tapGeo(g, D); if (!smooth) g.computeVertexNormals(); }
   if (g.attributes.uv) g.deleteAttribute('uv');
   if (smooth) g = toCreasedNormals(g, 32 * D2R); else if (!g.attributes.normal) g.computeVertexNormals();
   g.computeBoundingBox();
@@ -291,13 +301,14 @@ function edgeLines(n, D) {
   } else if (D.k === 'lathe') {
     for (const k in D.corners) { const [r, z] = D.prof[D.corners[k]]; if (r < 0.01) continue; const pts = []; for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; pts.push(V3(r * Math.cos(a), r * Math.sin(a), z)); } E.push({ id: k, pts }); }
   }
+  if (D.tap) E.forEach(e => e.pts.forEach(v => tapV(D, v)));
   return E;
 }
 const gcache = new Map();
 const dropGeo = e => { e.g.dispose(); e.edges.dispose(); };
 function clearGeoCache() { gcache.forEach(dropGeo); gcache.clear(); }
 function geoOf(n) {
-  const k = JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid]);
+  const k = JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap]);
   let e = gcache.get(k);
   if (e) { gcache.delete(k); gcache.set(k, e); return e; }   // in coda = usata di recente
   const D = describe(n), g = buildGeo(n, D); e = { g, D, E: edgeLines(n, D), edges: featureEdges(g, 28) }; gcache.set(k, e);
@@ -342,18 +353,21 @@ function faceInfo(n, fid) {
     } else { const ch = D.ch, s = ch.of[+fid.slice(1) % N], idx = ch.list[s], e = chainEnd(ch, s, N), mid = idx[idx.length >> 1];
       const P = pts[mid], Q = pts[(mid + 1) % N], ns = segNormal(P, Q); let len = 0;
       const quads = idx.map(i => { const A = pts[i], B = pts[(i + 1) % N]; len += Math.hypot(B[0] - A[0], B[1] - A[1]); return sideQuad(A, B, h, segNormal(A, B)); });
-      o = { c: V3((P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2, 0), n: V3(ns[0], ns[1], 0), a: len, b: h, t: ext(ns), og: quadGeo(quads), edges: [...new Set([s, e].filter(i => !ch.smooth[i]).map(i => 'v' + i)), 't' + s, 'b' + s], label: idx.length > 1 ? 'Faccia curva' : null }; }
+      o = { c: V3((P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2, 0), n: V3(ns[0], ns[1], 0), a: len, b: h, t: ext(ns), og: quadGeo(quads), edges: [...new Set([s, e].filter(i => !ch.smooth[i]).map(i => 'v' + i)), 't' + s, 'b' + s], label: idx.length > 1 ? 'Faccia curva' : null, seg: [P, Q] }; }
+    if (fid === 'sides') o.seg = [pts[0], pts[1]];
+    if (D.tap) tapFace(o, D, (P, z) => V3(P[0], P[1], z));
     if (D.map) { o.c.applyMatrix4(D.map); o.n.applyMatrix4(D.map); o.og.applyMatrix4(D.map); }
   } else if (D.k === 'lathe') {
     const h = (n.p.h), C = D.corners;
-    const R = key => C[key] != null ? D.prof[C[key]][0] : 0;
+    const R = key => C[key] != null ? D.prof[C[key]][0] : 0, rb = n.type === 'tube' ? p.ro : R('bot'), rt = n.type === 'tube' ? p.ro : R('top');
     if (fid === 'top' || fid === 'bot') { const s = fid === 'top' ? 1 : -1; const tube = n.type === 'tube';
       const ro = tube ? p.ro : R(s > 0 ? 'top' : 'bot'), ri = tube ? Math.min(p.ri, p.ro - 0.1) : 0;
       o = { c: V3(0, 0, s * h / 2), n: V3(0, 0, s), a: 2 * ro, b: 2 * ro, t: h, og: (tube ? new THREE.RingGeometry(ri, ro, 64) : new THREE.CircleGeometry(Math.max(0.3, ro), 64)).translate(0, 0, s * (h / 2 + 0.03)), edges: tube ? [s > 0 ? 'to' : 'bo', s > 0 ? 'ti' : 'bi'] : [s > 0 ? 'top' : 'bot'] };
     } else if (fid === 'inner') { const ri = Math.min(p.ri, p.ro - 0.1);
       o = { c: V3(ri, 0, 0), n: V3(-1, 0, 0), a: 2 * ri, b: h, t: p.ro - ri, og: new THREE.CylinderGeometry(ri * 0.995, ri * 0.995, h, 64, 1, true).rotateX(Math.PI / 2), edges: ['ti', 'bi'], label: 'Parete interna del tubo' };
-    } else { const rb = n.type === 'tube' ? p.ro : R('bot'), rt = n.type === 'tube' ? p.ro : R('top');
+    } else {
       o = { c: V3((rb + rt) / 2, 0, 0), n: V3(1, 0, 0), a: 2 * Math.max(rb, rt), b: h, t: (rb + rt) / 2, og: new THREE.CylinderGeometry(rt * 1.004 + 0.02, rb * 1.004 + 0.02, h, 64, 1, true).rotateX(Math.PI / 2), edges: n.type === 'tube' ? ['to', 'bo'] : Object.keys(C), label: 'Superficie laterale' }; }
+    if (D.tap) { if (fid === 'side') o.seg = [[rb, 0], [rt, 0]]; else if (fid === 'inner') { const ri = Math.min(p.ri, p.ro - 0.1); o.seg = [[ri, 0], [ri, 0]]; o.inner = true; } tapFace(o, D, (P, z) => V3(P[0], P[1], z)); }
   } else if (D.k === 'mesh') {
     const [sx, sy, sz] = sizeOf(n); const ax = 'xyz'.indexOf(fid[0]), s = fid[1] === '+' ? 1 : -1, dims = [sx, sy, sz];
     const c = V3(); c.setComponent(ax, s * dims[ax] / 2); const nn = V3(); nn.setComponent(ax, s); const bd = dims.slice(); bd[ax] = 0.15; const ip = [0, 1, 2].filter(i => i !== ax);
@@ -363,6 +377,19 @@ function faceInfo(n, fid) {
     o = { c: V3(r, 0, 0), n: V3(1, 0, 0), a: 2 * r, b: n.type === 'sphere' ? 2 * r : 2 * p.r, t: r, og: g.clone().scale(1.004, 1.004, 1.004), edges: [], label: n.type === 'sphere' ? 'Superficie sferica' : 'Superficie del toro' };
   }
   o.fid = fid; o.label ||= faceLabel(n, o.n); return o;
+}
+/* adatta centro, normale, misure e sagoma evidenziata di una faccia alla deformazione */
+function tapFace(o, D, at) {
+  const h = D.h, top = o.fid === 'top' || o.c.z > h / 2 - 1e-3, bot = o.c.z < -h / 2 + 1e-3;
+  tapV(D, o.c); tapGeo(o.og, D);
+  if (top || bot) { const s = tapAt(D.tap, top ? h / 2 : -h / 2, h); o.a *= s[0]; o.b *= s[1]; return; }
+  if (!o.seg) return;
+  const [P, Q] = o.seg, A = tapV(D, at(P, -h / 2)), B = tapV(D, at(Q, -h / 2)), C = tapV(D, at(Q, h / 2)), Dt = tapV(D, at(P, h / 2));
+  if (P[0] === Q[0] && P[1] === Q[1]) {   // parete di rivoluzione: normale nel piano XZ
+    const d = C.clone().sub(A); o.n.set(d.z, 0, -d.x).normalize(); if (o.inner) o.n.negate(); o.b = d.length(); return;
+  }
+  const nn = B.clone().sub(A).cross(C.clone().sub(B)); if (nn.lengthSq() > 1e-12) o.n.copy(nn.normalize());
+  o.b = A.clone().lerp(B, 0.5).distanceTo(Dt.clone().lerp(C, 0.5));
 }
 function faceLabel(n, nl) {
   const w = nl.clone().applyQuaternion(quatOf(n)); const v = [w.x, w.y, w.z]; let i = 0; for (let k = 1; k < 3; k++) if (Math.abs(v[k]) > Math.abs(v[i])) i = k;
@@ -375,16 +402,18 @@ function faceFromHit(n, hit) {
   const { D } = geoOf(n); const m = meshById[n.id]; const lp = m.worldToLocal(hit.point.clone()); const ln = hit.face.normal.clone();
   if (D.k === 'prof') {
     const inv = D.map ? D.map.clone().invert() : null; if (inv) { lp.applyMatrix4(inv); ln.applyMatrix4(inv); }
+    tapInv(D, lp);
     if (Math.abs(ln.z) > 0.9 && Math.abs(Math.abs(lp.z) - D.h / 2) < Math.max(0.5, D.h * 0.05)) return ln.z > 0 ? 'top' : 'bot';
     const N = D.pts.length; let best = 0, bd = Infinity; const l2 = Math.hypot(ln.x, ln.y) || 1;
     for (let i = 0; i < N; i++) { const P = D.pts[i], Q = D.pts[(i + 1) % N]; const ns = segNormal(P, Q);
       const dx = Q[0] - P[0], dy = Q[1] - P[1], L2 = dx * dx + dy * dy || 1; let t = ((lp.x - P[0]) * dx + (lp.y - P[1]) * dy) / L2; t = Math.max(0, Math.min(1, t));
       let d = Math.hypot(lp.x - P[0] - dx * t, lp.y - P[1] - dy * t); d -= (ns[0] * ln.x + ns[1] * ln.y) / l2 * 0.5; if (d < bd) { bd = d; best = i; } }
-    if (Math.abs(ln.z) > 0.9) return ln.z > 0 ? 'top' : 'bot';
+    if (!D.tap && Math.abs(ln.z) > 0.9) return ln.z > 0 ? 'top' : 'bot';
     return 's' + D.ch.of[best];
   }
   if (D.k === 'lathe') {
-    if (Math.abs(ln.z) > 0.85) return ln.z > 0 && faceIds(n).includes('top') ? 'top' : ln.z > 0 ? 'side' : 'bot';
+    const onCap = Math.abs(Math.abs(lp.z) - n.p.h / 2) < Math.max(0.3, n.p.h * 0.03);
+    if (Math.abs(ln.z) > 0.85 && (onCap || !D.tap)) return ln.z > 0 && faceIds(n).includes('top') ? 'top' : ln.z > 0 ? 'side' : 'bot';
     if (n.type === 'tube' && lp.x * ln.x + lp.y * ln.y < 0) return 'inner';
     return 'side';
   }
@@ -444,6 +473,61 @@ function pushPull(n, fid, delta) {
   }
   return true;
 }
+
+/* ============ deforma una faccia (solo quella; la opposta resta uguale) ============ */
+function canDeform(n, fid) {
+  if (!n || !fid) return false;
+  if (n.type === 'box') return fid === 'top' || fid === 'bot' || (/^s\d$/.test(fid) && !n.tap);
+  if (['prism', 'extrude', 'tube', 'cylinder'].includes(n.type)) return fid === 'top' || fid === 'bot';
+  if (n.type === 'cone') return fid === 'bot' || (fid === 'top' && n.p.r2 > 0.01);
+  return false;
+}
+const deformOn = () => S.deform && canDeform(node(S.sel), S.face);
+function profBase(n) { const D = geoOf(n).D, xs = D.pts.map(q => q[0]), ys = D.pts.map(q => q[1]); return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]; }
+/* misure attuali della faccia: a, b (o diametro per le facce tonde) e spostamento dx, dy */
+function deformInfo(n, fid) {
+  if (n.type === 'cylinder') return { round: true, a: 2 * n.p.r };
+  if (n.type === 'cone') return { round: true, a: 2 * (fid === 'top' ? n.p.r2 : n.p.r1) };
+  if (n.type === 'box' && /^s/.test(fid)) { const fi = faceInfo(n, fid); return { side: true, off: true, a: fi.a, b: fi.b, dx: 0, dy: 0 }; }
+  const s = n.tap?.[fid[0]] || TAP_ID;
+  if (n.type === 'tube') return { round: true, off: true, a: 2 * n.p.ro * s[0], dx: s[2], dy: s[3] };
+  const [bw, bd] = profBase(n); return { off: true, a: bw * s[0], b: bd * s[1], dx: s[2], dy: s[3] };
+}
+/* ruota un parallelepipedo in modo che la faccia laterale scelta diventi il tappo superiore (la forma non cambia) */
+function boxFaceToTop(n, fid) {
+  const i = +fid.slice(1) % 4, p = n.p;
+  const Nn = [V3(0, -1, 0), V3(1, 0, 0), V3(0, 1, 0), V3(-1, 0, 0)][i], X = i % 2 ? V3(0, 1, 0) : V3(1, 0, 0), Y = Nn.clone().cross(X);
+  const dim = v => Math.abs(v.x) * p.w + Math.abs(v.y) * p.d + Math.abs(v.z) * p.h;
+  const q = quatOf(n).multiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Nn)));
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ'); n.rot = [e.x, e.y, e.z].map(v => r2(v / D2R));
+  n.p = { w: r2(dim(X)), d: r2(dim(Y)), h: r2(dim(Nn)), r: p.r };
+  if (n.mods) { delete n.mods; toast('Per deformare una faccia laterale ho riorientato il corpo: i raccordi sono stati tolti', 4000); }
+}
+const r4 = v => Math.round(v * 1e4) / 1e4;
+/* imposta le misure della faccia (v = {a, b, dx, dy}); restituisce l'id della faccia dopo la modifica (o null se è sparita) */
+function deformFace(n, fid, v) {
+  const p = n.p, a = Math.max(0, fin(v.a, 0));
+  if (n.type === 'cylinder') {   // un cilindro con una testa diversa diventa un tronco di cono
+    n.type = 'cone'; n.p = { r1: p.r, r2: p.r, h: p.h }; if (/^Cilindro/.test(n.name)) n.name = n.name.replace(/^Cilindro/, 'Tronco di cono');
+    return deformFace(n, fid, v);
+  }
+  if (n.type === 'cone') {
+    if (fid === 'bot') { p.r1 = r2(Math.max(0.1, a / 2)); return fid; }
+    p.r2 = r2(a / 2); if (p.r2 < 0.05) { p.r2 = 0; if (n.mods) { delete n.mods.top; if (!Object.keys(n.mods).length) delete n.mods; } return null; }
+    return fid;
+  }
+  if (n.type === 'box' && /^s/.test(fid)) { boxFaceToTop(n, fid); fid = 'top'; }
+  const k = fid[0], dx = fin(v.dx, 0), dy = fin(v.dy, 0);
+  let s;
+  if (n.type === 'tube') { const sc = Math.max(0.02, a / (2 * p.ro)); s = [sc, sc, dx, dy]; }
+  else { const [bw, bd] = profBase(n); s = [Math.max(0.01, a / bw), Math.max(0.01, fin(v.b, bd) / bd), dx, dy]; }
+  n.tap = { ...(n.tap || {}), [k]: s.map(r4) };
+  for (const c of ['t', 'b']) if (n.tap[c] && n.tap[c].every((x, j) => Math.abs(x - TAP_ID[j]) < 1e-4)) delete n.tap[c];
+  if (!Object.keys(n.tap).length) delete n.tap;
+  return fid;
+}
+function deformBy(n, fid, delta) { const di = deformInfo(n, fid); return deformFace(n, fid, { a: di.a + 2 * delta, b: di.round ? undefined : di.b + 2 * delta, dx: di.dx, dy: di.dy }); }
+const deformText = (n, fid) => { if (!fid) return 'punta'; const di = deformInfo(n, fid); return di.round ? `Ø ${fmt(di.a)} mm` : `${fmt(di.a)} × ${fmt(di.b)} mm`; };
 
 /* ============ spigoli: raccordi e smussi ============ */
 function applyEdgeMods(n, ids, kind, r) {
@@ -575,7 +659,7 @@ function updateGizmos() {
   }
   for (const id of S.edges) { const t = edgeTube(n, id, edgeSelMat, 1); if (t) { t.renderOrder = 998; edgeOverlay.add(t); } }
   if (S.face) { const fi = faceInfo(n, S.face); faceOverlay = new THREE.Mesh(fi.og, faceMat); faceOverlay.renderOrder = 5; m.add(faceOverlay);
-    if (S.tool === 'select' && canPush(n, S.face)) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
+    if (S.tool === 'select' && (canPush(n, S.face) || deformOn())) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
   if (S.tool === 'move' || S.tool === 'rotate') {
     const ms = groupOf(n); const b = modelBox(true, ms); pivot.position.copy(b.getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
     const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
@@ -596,7 +680,7 @@ function mergeGeos(list) {
    un foro dentro un pezzo solo a quel pezzo. Le booleane di ogni parte restano in cache finché i suoi corpi
    (e i fori che la toccano) non cambiano: una modifica ricalcola solo la parte interessata. */
 let partCache = new Map();
-const shapeKey = n => JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.pos, n.rot]);
+const shapeKey = n => JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap, n.pos, n.rot]);
 function computeParts() {
   const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole);
   if (!solids.length) return null;
@@ -689,6 +773,13 @@ function levelChips(n) {
   L.push(['body', 'Corpo']); if (n.g) L.push(['part', `Pezzo (${groupOf(n).length})`]);
   return `<div class="lv">${L.map(([k, t]) => `<button data-lv="${k}" class="${S.level === k ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
 }
+function deformCard(n, fid) {
+  const di = deformInfo(n, fid), f = (lab, id, v) => `<div class="fld"><label>${lab}</label><input type="number" inputmode="decimal" step="0.5" id="${id}" value="${r2(v)}"></div>`;
+  return `<div class="grid2" style="margin-top:8px">${di.round ? f('Diametro mm', 'dfA', di.a) : f(di.side ? 'Larghezza mm' : 'Larghezza X mm', 'dfA', di.a) + f(di.side ? 'Altezza mm' : 'Profondità Y mm', 'dfB', di.b)}</div>
+  ${di.off ? `<div class="grid2" style="margin-top:6px">${f(di.round ? 'Sposta X mm' : 'Sposta ↔ mm', 'dfX', di.dx)}${f(di.round ? 'Sposta Y mm' : 'Sposta ↕ mm', 'dfY', di.dy)}</div>` : ''}
+  <div class="row" style="margin-top:6px"><button class="btn sm pri" data-dfm="go">Applica</button><button class="btn sm" data-dfm="-">−1 mm</button><button class="btn sm" data-dfm="+">+1 mm</button>${n.tap ? '<button class="btn sm" data-dfm="reset">Raddrizza</button>' : ''}</div>
+  <p class="hint">Cambia solo questa faccia: quella opposta resta com'è${n.type === 'cylinder' ? ' (il cilindro diventa un tronco di cono)' : ''}. «Sposta» la fa scorrere di lato e inclina le pareti. Puoi anche trascinare la freccia blu.${di.side ? ' Il corpo viene riorientato in modo che questa faccia diventi la sua testa.' : ''}</p>`;
+}
 function renderMultiPanel(el) {
   const ns = S.msel.map(node).filter(Boolean), ms = selMoveSet(), sz = boxSize(modelBox(true, ms)).map(r2), allHole = ns.every(x => x.hole), anyG = ns.some(x => x.g);
   const extra = ms.length - ns.length;
@@ -726,9 +817,10 @@ function renderInspector() {
     ctx = `<div class="card"><b>${S.edges.length === 1 ? '1 spigolo selezionato' : S.edges.length + ' spigoli selezionati'}</b><span style="font-size:12.5px">${S.edges.map(id => n.mods?.[id] ? `${id}: ${n.mods[id].k === 'f' ? 'raccordo' : 'smusso'} ${fmt(n.mods[id].r)}` : '').filter(Boolean).join(' · ') || 'Spigolo vivo'}</span>
     ${edgeTools('Misura mm', S.edges.join(','))}<p class="hint">${S.filt === 'edge' ? 'Tocca altri spigoli per aggiungerli alla selezione.' : 'Per selezionarne più di uno attiva «Spigoli» nella barra.'} Col mouse: rotellina sopra lo spigolo per regolare la misura, tasto C per passare da raccordo a smusso.</p></div>`;
   } else if (S.face) {
-    const fi = faceInfo(n, S.face); const push = canPush(n, S.face);
+    const fi = faceInfo(n, S.face); const push = canPush(n, S.face), dfm = canDeform(n, S.face);
     ctx = `<div class="card"><b>${esc(fi.label)}</b><span style="font-size:12.5px">${fi.group ? `perimetro ${fmt(fi.a)} mm · altezza ${fmt(fi.b)} mm` : `${fmt(fi.a)} × ${fmt(fi.b)} mm · spessore ${fmt(fi.t)} mm`}</span>
-    ${push ? `<div class="row" style="margin-top:8px;align-items:flex-end"><div class="fld" style="width:84px"><label>Sposta di mm</label><input type="number" inputmode="decimal" step="0.5" id="ppv" value="1"></div>
+    ${dfm ? `<div class="seg" style="margin-top:8px"><button data-dfm="0" class="${S.deform ? '' : 'on'}" title="La freccia sposta la faccia (allunga o accorcia il corpo)">Sposta faccia</button><button data-dfm="1" class="${S.deform ? 'on' : ''}" title="Cambia le misure solo di questa faccia: quella opposta resta uguale">Deforma faccia</button></div>` : ''}
+    ${dfm && S.deform ? deformCard(n, S.face) : push ? `<div class="row" style="margin-top:8px;align-items:flex-end"><div class="fld" style="width:84px"><label>Sposta di mm</label><input type="number" inputmode="decimal" step="0.5" id="ppv" value="1"></div>
     <button class="btn sm" data-pp="-">−</button><button class="btn sm" data-pp="+">+</button><button class="btn sm pri" data-pp="go">Applica</button></div>` : ''}
     ${fi.edges.length ? edgeTools('Bordi faccia mm', fi.edges.join(',')) : ''}
     <div class="row" style="margin-top:8px">${fi.group ? '' : `<button class="btn sm" data-act="mate">Sposta su…</button>`}${PLANAR(S.face) ? '<button class="btn sm" data-act="sketchface">Disegna su questa faccia</button><button class="btn sm" data-act="bed">Appoggia su questa faccia</button>' : ''}<button class="btn sm" data-act="join">Aggiungi al pezzo…</button></div>
@@ -812,9 +904,10 @@ function scaleModel(f) {
       case 'sphere': Sc('r', all); break;
       case 'torus': Sc('R', rad); Sc('r', all); break;
       case 'extrude': n.pts = n.pts.map(q => [r2(q[0] * lf[0]), r2(q[1] * lf[1])]); Sc('h', lf[2]);
-        if (n.sk) n.sk = n.sk.map(q => { const o = { p: [r2(q.p[0] * lf[0]), r2(q.p[1] * lf[1])] }; for (const h of ['i', 'o']) if (q[h]) o[h] = [r2(q[h][0] * lf[0]), r2(q[h][1] * lf[1])]; return o; }); break;
+        if (n.sk) n.sk = n.sk.map(q => { const o = { p: [r2(q.p[0] * lf[0]), r2(q.p[1] * lf[1])] }; if (q.a) o.a = 1; for (const h of ['i', 'o']) if (q[h]) o[h] = [r2(q[h][0] * lf[0]), r2(q[h][1] * lf[1])]; return o; }); break;
       case 'mesh': p.sx *= lf[0]; p.sy *= lf[1]; p.sz *= lf[2]; break;
     }
+    if (n.tap) for (const c of ['t', 'b']) if (n.tap[c]) { const t = n.tap[c]; n.tap[c] = [t[0], t[1], r2(t[2] * lf[0]), r2(t[3] * lf[1])]; }
   }
 }
 function mirrorCopy(n, axis) {
@@ -823,6 +916,7 @@ function mirrorCopy(n, axis) {
   m.pos[i] = r2(2 * c - n.pos[i]); m.rot = m.rot.map((v, k) => k === i ? v : -v);
   if (m.type === 'extrude') m.pts = m.pts.map(q => i === 0 ? [-q[0], q[1]] : [q[0], -q[1]]).reverse();
   if (m.type === 'wedge' && i === 0) m.rot[2] += 180;
+  if (m.tap) for (const c of ['t', 'b']) if (m.tap[c]) m.tap[c][i === 0 ? 2 : 3] *= -1;
   return m;
 }
 function cloneNode(n, name) { const m = structuredClone(n); m.id = uid(); m.name = name; delete m.g; return m; }
@@ -1049,6 +1143,18 @@ $('#insp').addEventListener('click', e => {
     if (!CSG && ids.some(id => /^[tb]\d/.test(id))) toast('Motore booleano in caricamento: il raccordo comparirà tra poco');
     return;
   }
+  if (t.dataset.dfm && n && S.face) {
+    const v = t.dataset.dfm;
+    if (v === '0' || v === '1') { S.deform = v === '1'; changed(); return; }
+    if (v === 'reset') { commit(() => delete n.tap); return; }
+    const di = deformInfo(n, S.face), num = (id, d) => { const x = parseFloat($('#' + id)?.value); return isFinite(x) ? x : d; };
+    commit(() => {
+      const f = v === 'go' ? deformFace(n, S.face, { a: num('dfA', di.a), b: num('dfB', di.b), dx: num('dfX', di.dx || 0), dy: num('dfY', di.dy || 0) }) : deformBy(n, S.face, v === '+' ? 1 : -1);
+      S.face = f; S.edges = []; if (!f) S.level = 'body';
+    });
+    if (S.face) toast('Faccia ' + deformText(n, S.face)); else toast('La testa è diventata una punta');
+    return;
+  }
   if (t.dataset.pp && n && S.face) {
     let v = parseFloat($('#ppv').value) || 0;
     if (t.dataset.pp === '-') v = -Math.abs(v); else if (t.dataset.pp === '+') v = Math.abs(v);
@@ -1110,9 +1216,9 @@ $('#tools').addEventListener('click', e => {
 const skGroup = new THREE.Group(), skHover = new THREE.Group(); helpers.add(skGroup, skHover);
 const GROUND = { o: V3(0, 0, 0), u: V3(1, 0, 0), v: V3(0, 1, 0), n: V3(0, 0, 1), label: 'sul piano di stampa' };
 let SK = GROUND, skSnapPts = [], skDrag = null;
-const SKD = { pts: [], closed: false, sel: -1, hist: [], edit: null, host: null, pick: false, cal: null };
-const skOpt = { mode: 'line', h: 10, dir: 'out', op: 'new', shape: 'rect', a: 30, b: 20, n: 6, ...store.get('f3sk', {}) };
-const saveSkOpt = () => store.set('f3sk', { mode: skOpt.mode, h: skOpt.h, shape: skOpt.shape, a: skOpt.a, b: skOpt.b, n: skOpt.n });
+const SKD = { pts: [], closed: false, sel: -1, hist: [], edit: null, host: null, pick: false, cal: null, trace: false };
+const skOpt = { mode: 'line', h: 10, dir: 'out', op: 'new', shape: 'rect', a: 30, b: 20, n: 6, tt: 45, td: 2, ts: true, ...store.get('f3sk', {}) };
+const saveSkOpt = () => store.set('f3sk', { mode: skOpt.mode, h: skOpt.h, shape: skOpt.shape, a: skOpt.a, b: skOpt.b, n: skOpt.n, tt: skOpt.tt, td: skOpt.td, ts: skOpt.ts });
 const skW = (x, y, lift = 0.1) => SK.o.clone().addScaledVector(SK.u, x).addScaledVector(SK.v, y).addScaledVector(SK.n, lift);
 const add2 = (a, b) => [a[0] + b[0], a[1] + b[1]], sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]], len2 = a => Math.hypot(a[0], a[1]);
 const PLANAR = fid => !!fid && fid !== 'sides' && !['side', 'inner', 'surf'].includes(fid);
@@ -1128,7 +1234,19 @@ function bez(P0, P1, P2, P3, t) { const u = 1 - t; return [0, 1].map(k => u * u 
 function skSegCtl(i) { const N = SKD.pts.length, A = SKD.pts[i], B = SKD.pts[(i + 1) % N]; if (!A.o && !B.i) return null; return [A.p, A.o ? add2(A.p, A.o) : A.p, B.i ? add2(B.p, B.i) : B.p, B.p]; }
 function skSegSteps(c) { return Math.min(48, Math.max(12, Math.ceil(len2(sub2(c[1], c[0])) + len2(sub2(c[2], c[1])) + len2(sub2(c[3], c[2]))))); }
 /* contorno tassellato; closed = chiude anche l'ultimo segmento */
+/* punti «spline» (a: 1): maniglie calcolate dai vicini, così la curva passa morbida per ogni punto */
+function skAuto() {
+  const P = SKD.pts, N = P.length, cl = SKD.closed;
+  P.forEach((q, i) => {
+    if (!q.a) return; delete q.i; delete q.o;
+    const A = i > 0 ? P[i - 1].p : cl ? P[N - 1].p : null, B = i < N - 1 ? P[i + 1].p : cl ? P[0].p : null; if (!A && !B) return;
+    const d = sub2(B || q.p, A || q.p), l = len2(d); if (l < 1e-6) return; const u = [d[0] / l, d[1] / l];
+    if (A) { const la = len2(sub2(q.p, A)) / 3; q.i = [r2(-u[0] * la), r2(-u[1] * la)]; }
+    if (B) { const lb = len2(sub2(B, q.p)) / 3; q.o = [r2(u[0] * lb), r2(u[1] * lb)]; }
+  });
+}
 function skPoly(closed = SKD.closed) {
+  skAuto();
   const out = [], N = SKD.pts.length;
   for (let i = 0; i < N; i++) {
     out.push(SKD.pts[i].p.slice()); if (!closed && i === N - 1) break;
@@ -1171,7 +1289,7 @@ function setPlane(P, host) {
 function startSketch() {
   const ed = node(S.skEditReq); S.skEditReq = null;
   const host = ed ? null : node(S.sel);
-  Object.assign(SKD, { pts: [], closed: false, sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false, cal: null });
+  Object.assign(SKD, { pts: [], closed: false, sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false, cal: null, trace: false, traceSeed: null, traceJSON: null });
   if (ed) { setPlane(planeFromNode(ed), null); SKD.pts = structuredClone(ed.sk); SKD.closed = true; skOpt.h = ed.p.h; skOpt.dir = 'out'; skOpt.op = ed.hole ? 'cut' : 'new'; }
   else if (host && PLANAR(S.face)) setPlane(planeFromFace(host, S.face), host);
   else { setPlane(GROUND, null); if (host && S.face) toast('Per disegnare su un pezzo scegli una faccia piana: ora disegni sul piano di stampa', 3500); }
@@ -1200,7 +1318,7 @@ function skChanged(panel = true) { drawSketch(); if (panel) renderInspector(); }
 function drawSketch() {
   clearGroup(skGroup); invalidate();
   const N = SKD.pts.length;
-  $('#skInfo').textContent = SKD.cal && SKD.cal.length < 2 ? 'Tocca due punti sulla foto per calibrare la scala' : SKD.pick ? 'Tocca una faccia piana di un pezzo' : (N ? `${N} punti${SKD.closed ? ' · chiuso' : N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'curve' ? 'Clic e trascina per una curva' : 'Clic per aggiungere punti') + ' · ' + SK.label;
+  $('#skInfo').textContent = SKD.trace ? 'Tocca la forma da ricalcare sulla foto' : SKD.cal && SKD.cal.length < 2 ? 'Tocca due punti sulla foto per calibrare la scala' : SKD.pick ? 'Tocca una faccia piana di un pezzo' : (N ? `${N} punti${SKD.closed ? ' · chiuso' : N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'curve' ? 'Clic e trascina per una curva' : skOpt.mode === 'spline' ? 'Clic per i punti: la curva passa morbida per ognuno' : 'Clic per aggiungere punti') + ' · ' + SK.label;
   document.querySelectorAll('[data-skm]').forEach(b => b.classList.toggle('on', b.dataset.skm === skOpt.mode));
   if (S.tool !== 'sketch') return;
   if (SK !== GROUND) {
@@ -1218,7 +1336,7 @@ function drawSketch() {
   skGroup.add(line(poly, SK_MATS.path, SKD.closed));
   const rr = camDist() * 0.006;
   SKD.pts.forEach((q, i) => {
-    for (const h of ['i', 'o']) if (q[h]) { const e = add2(q.p, q[h]); skGroup.add(line([q.p, e], SK_MATS.handle), marker(skW(e[0], e[1], 0.15), rr * 0.75, SK_MATS.hdot)); }
+    if (!q.a || i === SKD.sel) for (const h of ['i', 'o']) if (q[h]) { const e = add2(q.p, q[h]); skGroup.add(line([q.p, e], SK_MATS.handle), marker(skW(e[0], e[1], 0.15), rr * 0.75, SK_MATS.hdot)); }
     skGroup.add(marker(skW(q.p[0], q.p[1], 0.2), i === SKD.sel ? rr * 1.6 : i ? rr : rr * 1.4, i === SKD.sel ? M.orange : M.blue));
   });
   // anteprima del solido
@@ -1264,7 +1382,12 @@ function refPanel(fld) {
   return `<h4>Foto di riferimento (velina)</h4>
   <div class="grid3">${fld('Larghezza mm', 'refW', R.w)}${fld('Centro X', 'refX', R.x)}${fld('Centro Y', 'refY', R.y)}</div>
   <div class="grid2" style="margin-top:6px">${fld('Rotazione °', 'refR', R.rot, 5)}<div class="fld"><label>Opacità</label><input type="range" id="refO" min="10" max="100" step="5" value="${Math.round(R.op * 100)}"></div></div>
-  <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="refon">${R.on ? 'Nascondi' : 'Mostra'}</button><button class="btn sm" data-skact="cal" ${R.on ? '' : 'disabled'}>Calibra con 2 punti</button>${file('Sostituisci…')}<button class="btn sm red" data-skact="refdel">Togli foto</button></div>${calHtml}`;
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="refon">${R.on ? 'Nascondi' : 'Mostra'}</button><button class="btn sm" data-skact="cal" ${R.on ? '' : 'disabled'}>Calibra con 2 punti</button>${file('Sostituisci…')}<button class="btn sm red" data-skact="refdel">Togli foto</button></div>${calHtml}
+  ${R.on ? `<h4>Ricalco automatico</h4>
+  <div class="row"><button class="btn sm ${SKD.trace ? 'pri' : ''}" data-skact="trace">Tocca la forma da ricalcare</button><button class="btn sm" data-skact="traceauto">Forma principale</button></div>
+  <div class="grid2" style="margin-top:6px"><div class="fld"><label>Tolleranza colore</label><input type="range" id="skTT" min="5" max="120" step="5" value="${skOpt.tt}"></div><div class="fld"><label>Dettaglio</label><select id="skTD">${[[1, 'Basso'], [2, 'Medio'], [3, 'Alto']].map(([v, t]) => `<option value="${v}" ${+skOpt.td === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+  <label class="chk"><input type="checkbox" id="skTS" ${skOpt.ts ? 'checked' : ''} style="accent-color:var(--acc)"> Curve morbide (spline), spigoli dove il contorno piega</label>
+  <p class="hint">Tocca dentro la forma sulla foto: il suo contorno diventa punti e curve che puoi correggere. Se prende troppo o troppo poco, cambia la tolleranza (il ricalco si aggiorna da solo). Funziona meglio con foto contrastate su sfondo uniforme.</p>` : ''}`;
 }
 let skNudgeT = 0;
 function skNudge(dir) {   // frecce nello schizzo: spostano il punto selezionato, o tutto il disegno
@@ -1299,7 +1422,7 @@ function skSnap(e, q, skip = -1, from = null) {
 function skHit(e) {
   const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let best = null;
   const test = (c, what, i) => { const s = skPx(c), d = Math.hypot(s.x - mx, s.y - my); if (d < 12 && (!best || d < best.d)) best = { d, what, i }; };
-  SKD.pts.forEach((q, i) => { test(q.p, 'p', i); for (const h of ['i', 'o']) if (q[h]) test(add2(q.p, q[h]), h, i); });
+  SKD.pts.forEach((q, i) => { test(q.p, 'p', i); if (!q.a || i === SKD.sel) for (const h of ['i', 'o']) if (q[h]) test(add2(q.p, q[h]), h, i); });
   return best;
 }
 /* punto più vicino sul contorno (per inserire un punto in un contorno chiuso) */
@@ -1317,12 +1440,12 @@ function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva
   const L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const p01 = L(c[0], c[1]), p12 = L(c[1], c[2]), p23 = L(c[2], c[3]), a = L(p01, p12), b = L(p12, p23), m = L(a, b);
   if (A.o) A.o = sub2(p01, A.p).map(r2); if (B.i) B.i = sub2(p23, B.p).map(r2);
-  const mp = m.map(r2); SKD.pts.splice(i + 1, 0, { p: mp, i: sub2(a, mp).map(r2), o: sub2(b, mp).map(r2) }); SKD.sel = i + 1;
+  const mp = m.map(r2); SKD.pts.splice(i + 1, 0, A.a && B.a ? { p: mp, a: 1 } : { p: mp, i: sub2(a, mp).map(r2), o: sub2(b, mp).map(r2) }); SKD.sel = i + 1;
 }
 
 /* interazione: premi su un punto/maniglia = trascina; in modalità Curva premi nel vuoto = nuovo punto con maniglie */
 function skPointerDown(e) {
-  if (SKD.cal || SKD.pick || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
+  if (SKD.cal || SKD.pick || SKD.trace || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
   const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, x: e.clientX, y: e.clientY, moved: false, snap: JSON.stringify({ pts: SKD.pts, closed: SKD.closed }) }; return true; }
@@ -1343,7 +1466,7 @@ function skPointerMove(e) {
     else {
       const d = sub2(q0, P.p).map(r2); if (len2(d) < 0.05) return;
       const k = skDrag.kind === 'pen' ? 'o' : skDrag.kind, other = k === 'o' ? 'i' : 'o';
-      P[k] = d;
+      delete P.a; P[k] = d;   // toccare una maniglia rende il punto manuale
       if (skDrag.kind === 'pen') P[other] = [-d[0], -d[1]];
       else if (!e.altKey && P[other]) { const L = len2(P[other]), l = len2(d); P[other] = [r2(-d[0] / l * L), r2(-d[1] / l * L)]; }   // Alt: maniglie indipendenti
     }
@@ -1355,21 +1478,27 @@ function skPointerMove(e) {
   if (e.pointerType !== 'mouse' || e.buttons || SKD.closed || SKD.pick || !SKD.pts.length) { if (skHover.children.length || labels.sk) { clearGroup(skHover); labels.sk = null; invalidate(); } return; }
   const last = SKD.pts[SKD.pts.length - 1], { q, snapped } = skSnap(e, q0, -1, last.p);
   clearGroup(skHover);
-  const pts = skOpt.mode === 'curve' && last.o ? Array.from({ length: 25 }, (_, k) => bez(last.p, add2(last.p, last.o), q, q, k / 24)) : [last.p, q];
+  let lo = skOpt.mode === 'curve' ? last.o : null;
+  if (skOpt.mode === 'spline' && last.a) { const prev = SKD.pts[SKD.pts.length - 2]?.p || last.p, d = sub2(q, prev), l = len2(d) || 1, L = len2(sub2(q, last.p)) / 3; lo = [d[0] / l * L, d[1] / l * L]; }
+  const pts = lo ? Array.from({ length: 25 }, (_, k) => bez(last.p, add2(last.p, lo), q, q, k / 24)) : [last.p, q];
   const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => skW(p[0], p[1], 0.15))), SK_MATS.rubber); l.computeLineDistances(); l.renderOrder = 998; skHover.add(l);
   if (snapped) skHover.add(marker(skW(q[0], q[1], 0.2), camDist() * 0.008, M.orange));
   const d = sub2(q, last.p); labels.sk = { at: skW(q[0], q[1]), text: `${fmt(len2(d))} mm · ${fmt(Math.atan2(d[1], d[0]) / D2R)}°` }; invalidate();
 }
+let skLastTap = { i: -1, t: 0 };
 function skPointerUp(e) {
   const d = skDrag; skDrag = null; labels.sk = null;
   if (d.kind === 'pen') { skChanged(); return; }
   if (!d.moved) {
+    const now = Date.now(), dbl = d.kind === 'p' && skLastTap.i === d.i && now - skLastTap.t < 380; skLastTap = { i: d.i, t: now };
+    if (dbl) { const q = SKD.pts[d.i]; skSetSmooth(d.i, !(q.a || q.i || q.o)); toast(q.a || q.i || q.o ? 'Punto curvo (doppio clic per tornare a spigolo)' : 'Punto a spigolo vivo'); return; }
     if (d.kind === 'p' && d.i === 0 && !SKD.closed && SKD.pts.length > 2) { skPush(); SKD.closed = true; SKD.sel = -1; toast('Contorno chiuso: regola il solido e premi «Crea solido 3D»'); }
     else SKD.sel = d.i;
   }
   skChanged();
 }
 function sketchTap(e) {
+  if (SKD.trace) { const q = skPlanePt(e); SKD.trace = false; if (q) autoTrace(q); else skChanged(); return; }
   if (SKD.cal) { if (SKD.cal.length < 2) { const q = skPlanePt(e); if (q) { SKD.cal.push(q.map(r2)); skChanged(); } } return; }
   if (SKD.pick || e.ctrlKey || e.metaKey) {   // scegli la faccia su cui disegnare
     const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
@@ -1381,21 +1510,16 @@ function sketchTap(e) {
   if (SKD.closed) { const s = skNearSeg(e); if (s) { skInsert(s.i, s.t); skChanged(); } else if (SKD.sel >= 0) { SKD.sel = -1; skChanged(); } return; }
   const last = SKD.pts[SKD.pts.length - 1]; const { q } = skSnap(e, q0, -1, last?.p);
   skPush(); if (last && skOpt.mode === 'line') delete last.o;   // Retta: dall'ultimo punto si parte dritti
-  SKD.pts.push({ p: q }); SKD.sel = -1; skChanged();
+  SKD.pts.push(skOpt.mode === 'spline' ? { p: q, a: 1 } : { p: q }); SKD.sel = -1; skChanged();
 }
 
 /* comandi del pannello */
-function skAddPoint(q) { if (SKD.closed) { toast('Il contorno è chiuso: tocca il contorno per inserire un punto'); return; } skPush(); const last = SKD.pts[SKD.pts.length - 1]; if (last && skOpt.mode === 'line') delete last.o; SKD.pts.push({ p: q.map(r2) }); SKD.sel = -1; skChanged(); }
+function skAddPoint(q) { if (SKD.closed) { toast('Il contorno è chiuso: tocca il contorno per inserire un punto'); return; } skPush(); const last = SKD.pts[SKD.pts.length - 1]; if (last && skOpt.mode === 'line') delete last.o; SKD.pts.push(skOpt.mode === 'spline' ? { p: q.map(r2), a: 1 } : { p: q.map(r2) }); SKD.sel = -1; skChanged(); }
 function skDeletePoint(i = SKD.sel >= 0 ? SKD.sel : SKD.pts.length - 1) { if (i < 0) return; skPush(); SKD.pts.splice(i, 1); if (SKD.pts.length < 3) SKD.closed = false; SKD.sel = -1; skChanged(); }
 function skSetSmooth(i, smooth) {
   const N = SKD.pts.length, P = SKD.pts[i]; if (!P) return; skPush();
-  if (!smooth) { delete P.i; delete P.o; }
-  else {   // maniglie parallele alla direzione tra i due vicini, lunghe 1/3 della distanza
-    const A = SKD.pts[(i - 1 + N) % N].p, B = SKD.pts[(i + 1) % N].p, d = sub2(B, A), l = len2(d) || 1, u = [d[0] / l, d[1] / l];
-    const la = len2(sub2(P.p, A)) / 3, lb = len2(sub2(B, P.p)) / 3;
-    if (i > 0 || SKD.closed) P.i = [r2(-u[0] * la), r2(-u[1] * la)];
-    if (i < N - 1 || SKD.closed) P.o = [r2(u[0] * lb), r2(u[1] * lb)];
-  }
+  delete P.i; delete P.o; delete P.a;
+  if (smooth && N > 1) P.a = 1;   // curvo: maniglie automatiche (trascinandole diventano libere)
   skChanged();
 }
 function skShape(kind, a, b, n, c) {
@@ -1411,6 +1535,101 @@ function skShape(kind, a, b, n, c) {
   }
   skPush(); SKD.pts = pts; SKD.closed = true; SKD.sel = -1; skChanged();
 }
+/* ============ ricalco automatico della foto ============
+   immagine ridotta (≤ 480 px) → maschera della forma (dal punto toccato per somiglianza di colore, o soglia automatica)
+   → contorno esterno (Moore) → semplificato (Ramer–Douglas–Peucker) → punti dello schizzo, curvi o a spigolo */
+const refPix = { src: null };
+function refPixels() {
+  const R = S.ref, im = refTex?.ok && refTex.src === R?.img ? refTex.tex.image : null; if (!im) return null;
+  if (refPix.src !== R.img) {
+    const k = Math.min(1, 480 / Math.max(im.width, im.height)), w = Math.max(8, Math.round(im.width * k)), h = Math.max(8, Math.round(im.height * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true });
+    x.filter = 'blur(1px)'; x.drawImage(im, 0, 0, w, h);
+    Object.assign(refPix, { src: R.img, w, h, d: x.getImageData(0, 0, w, h).data });
+  }
+  return refPix;
+}
+function refToPx(R, q, P) { const H = R.w * P.h / P.w, c = Math.cos(-R.rot * D2R), s = Math.sin(-R.rot * D2R), dx = q[0] - R.x, dy = q[1] - R.y; return [((dx * c - dy * s) / R.w + 0.5) * P.w, (0.5 - (dx * s + dy * c) / H) * P.h]; }
+function pxToRef(R, q, P) { const H = R.w * P.h / P.w, lx = (q[0] / P.w - 0.5) * R.w, ly = (0.5 - q[1] / P.h) * H, c = Math.cos(R.rot * D2R), s = Math.sin(R.rot * D2R); return [R.x + lx * c - ly * s, R.y + lx * s + ly * c]; }
+function largestBlob(m, w, h) {   // tiene solo la regione connessa più grande
+  const lab = new Int32Array(w * h), st = []; let best = 0, bestL = 0, L = 0;
+  for (let i0 = 0; i0 < m.length; i0++) {
+    if (!m[i0] || lab[i0]) continue; L++; let cnt = 0; lab[i0] = L; st.push(i0);
+    while (st.length) { const i = st.pop(); cnt++; const x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < m.length && m[j] && !lab[j]) { lab[j] = L; st.push(j); } }
+    if (cnt > best) { best = cnt; bestL = L; }
+  }
+  if (!bestL) return null; const out = new Uint8Array(w * h); for (let i = 0; i < out.length; i++) out[i] = lab[i] === bestL ? 1 : 0; return out;
+}
+function fillHoles(m, w, h) {   // riempie i buchi interni: conta solo il contorno esterno
+  const out = new Uint8Array(w * h), st = [];
+  for (let x = 0; x < w; x++) for (const y of [0, h - 1]) { const i = y * w + x; if (!m[i] && !out[i]) { out[i] = 2; st.push(i); } }
+  for (let y = 0; y < h; y++) for (const x of [0, w - 1]) { const i = y * w + x; if (!m[i] && !out[i]) { out[i] = 2; st.push(i); } }
+  while (st.length) { const i = st.pop(), x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < m.length && !m[j] && !out[j]) { out[j] = 2; st.push(j); } }
+  for (let i = 0; i < out.length; i++) out[i] = out[i] === 2 ? 0 : 1; return out;
+}
+function traceMask(P, seed, tol) {
+  const { w, h, d } = P, N = w * h; let m = new Uint8Array(N);
+  const onBorder = i => { const x = i % w, y = (i / w) | 0; return !x || !y || x === w - 1 || y === h - 1; };
+  if (seed) {
+    const sx = Math.min(w - 1, Math.max(0, seed[0] | 0)), sy = Math.min(h - 1, Math.max(0, seed[1] | 0)); const c = [0, 0, 0]; let cn = 0;
+    for (let y = Math.max(0, sy - 1); y <= Math.min(h - 1, sy + 1); y++) for (let x = Math.max(0, sx - 1); x <= Math.min(w - 1, sx + 1); x++) { const i = (y * w + x) * 4; c[0] += d[i]; c[1] += d[i + 1]; c[2] += d[i + 2]; cn++; }
+    c.forEach((v, k) => c[k] = v / cn); const t2 = tol * tol;
+    const near = j => { const i = j * 4, a = d[i] - c[0], b = d[i + 1] - c[1], e = d[i + 2] - c[2]; return a * a + b * b + e * e <= t2; };
+    const st = [sy * w + sx]; m[st[0]] = 1; let area = 0, border = false;
+    while (st.length) { const i = st.pop(); area++; if (onBorder(i)) border = true; const x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && !m[j] && near(j)) { m[j] = 1; st.push(j); } }
+    if (border && area > N * 0.4) { for (let i = 0; i < N; i++) m[i] ^= 1; m = largestBlob(m, w, h); }   // hai toccato lo sfondo: la forma è il resto
+  } else {   // soglia di Otsu sulla luminosità; la forma è il lato che tocca meno i bordi
+    const lum = new Uint8Array(N), hist = new Float64Array(256);
+    for (let i = 0; i < N; i++) { const v = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) | 0; lum[i] = v; hist[v]++; }
+    let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+    let wB = 0, sB = 0, best = -1, T = 128; for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; T = t; } }
+    let bIn = 0, bTot = 0; for (let i = 0; i < N; i++) { m[i] = lum[i] <= T ? 1 : 0; if (onBorder(i)) { bTot++; bIn += m[i]; } }
+    if (bIn > bTot / 2) for (let i = 0; i < N; i++) m[i] ^= 1;
+    m = largestBlob(m, w, h);
+  }
+  return m && fillHoles(m, w, h);
+}
+function mooreTrace(m, w, h) {   // contorno esterno, pixel per pixel
+  const s0 = m.indexOf(1); if (s0 < 0) return null; const sx = s0 % w, sy = (s0 / w) | 0;
+  const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1], at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x];
+  const out = []; let x = sx, y = sy, dir = 0, first = -1;
+  for (let it = 0; it < 4 * w * h; it++) {
+    let nd = -1; for (let k = 0; k < 8; k++) { const dd = (dir + 5 + k) % 8; if (at(x + DX[dd], y + DY[dd])) { nd = dd; break; } }
+    if (nd < 0) break;
+    if (x === sx && y === sy) { if (first < 0) first = nd; else if (nd === first) break; }
+    out.push([x + 0.5, y + 0.5]); x += DX[nd]; y += DY[nd]; dir = nd;
+  }
+  return out;
+}
+function rdp(P, eps) {
+  if (P.length < 3) return P; const [A, B] = [P[0], P[P.length - 1]], d = sub2(B, A), L = len2(d) || 1e-9; let md = 0, mi = 0;
+  for (let i = 1; i < P.length - 1; i++) { const q = sub2(P[i], A), t = Math.abs(q[0] * d[1] - q[1] * d[0]) / L; if (t > md) { md = t; mi = i; } }
+  return md > eps ? [...rdp(P.slice(0, mi + 1), eps).slice(0, -1), ...rdp(P.slice(mi), eps)] : [A, B];
+}
+function contourToSketch(C, R, P) {
+  const N = C.length, k = N > 40 ? 2 : 0;   // leggera media mobile: toglie la scalettatura dei pixel
+  let pts = C.map((_, i) => { let x = 0, y = 0; for (let j = -k; j <= k; j++) { const q = C[(i + j + N) % N]; x += q[0]; y += q[1]; } return [x / (2 * k + 1), y / (2 * k + 1)]; });
+  let far = 0, fd = 0; pts.forEach((q, i) => { const dd = len2(sub2(q, pts[0])); if (dd > fd) { fd = dd; far = i; } });
+  let eps = [0, 2.6, 1.5, 0.85][+skOpt.td || 2], V;
+  for (let it = 0; it < 8; it++) { V = [...rdp(pts.slice(0, far + 1), eps).slice(0, -1), ...rdp([...pts.slice(far), pts[0]], eps).slice(0, -1)]; if (V.length <= 140) break; eps *= 1.5; }
+  const M = V.length;
+  return V.map((q, i) => {
+    const A = V[(i - 1 + M) % M], B = V[(i + 1) % M], u = sub2(q, A), v = sub2(B, q), lu = len2(u) || 1, lv = len2(v) || 1;
+    const turn = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) / D2R;
+    const o = { p: pxToRef(R, q, P).map(r2) }; if (skOpt.ts && turn < 38) o.a = 1; return o;
+  });
+}
+function autoTrace(seedQ, again = false) {
+  const R = S.ref, P = R && refPixels(); if (!P) { toast('Carica prima una foto (e attendi che compaia)'); return; }
+  let seed = null;
+  if (seedQ) { seed = refToPx(R, seedQ, P); if (seed[0] < 0 || seed[1] < 0 || seed[0] >= P.w || seed[1] >= P.h) { toast('Tocca un punto dentro la foto'); skChanged(); return; } }
+  const m = traceMask(P, seed, +skOpt.tt || 45), C = m && mooreTrace(m, P.w, P.h);
+  if (!C || C.length < 16) { toast(seed ? 'Forma troppo piccola: aumenta la tolleranza o tocca un\'altra zona' : 'Non trovo una forma chiara: prova «Tocca la forma da ricalcare»', 4000); skChanged(); return; }
+  const pts = contourToSketch(C, R, P);
+  if (pts.length < 3) { toast('Contorno troppo semplice: alza il dettaglio'); return; }
+  skPush(); SKD.pts = pts; SKD.closed = true; SKD.sel = -1; SKD.traceSeed = seedQ || 'auto'; skAuto(); SKD.traceJSON = JSON.stringify(SKD.pts); skChanged();
+  if (!again) toast(`Contorno ricalcato: ${pts.length} punti. Correggilo trascinando i punti; Ctrl+Z per tornare indietro.`, 4500);
+}
 function finishSketch() {
   if (SKD.pts.length < 3) { toast('Servono almeno 3 punti (o una forma)'); return; }
   let P = skPoly(true).map(q => q.map(r2)); P = P.filter((q, i) => len2(sub2(P[(i + 1) % P.length], q)) > 0.005);
@@ -1418,7 +1637,7 @@ function finishSketch() {
   if (selfCross(P)) { toast('Il contorno si incrocia: sposta i punti o le maniglie', 3500); return; }
   let sk = structuredClone(SKD.pts);
   if (polyArea(P) < 0) {   // profilo sempre antiorario: inverto anche lo schizzo (le maniglie si scambiano)
-    P.reverse(); sk = sk.reverse().map(q => { const o = { p: q.p }; if (q.o) o.i = q.o; if (q.i) o.o = q.i; return o; });
+    P.reverse(); sk = sk.reverse().map(q => { const o = { p: q.p }; if (q.a) o.a = 1; if (q.o) o.i = q.o; if (q.i) o.o = q.i; return o; });
   }
   const xs = P.map(p => p[0]), ys = P.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const [z0, z1] = skSpan(), H = z1 - z0, off = (z0 + z1) / 2, cut = skOpt.op === 'cut';
@@ -1446,12 +1665,12 @@ function renderSketchPanel(el) {
   const fld = (lab, id, val, step = 0.5) => `<div class="fld"><label>${lab}</label><input type="number" inputmode="decimal" step="${step}" id="${id}" value="${esc(val)}"></div>`;
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${SKD.edit ? 'Modifica schizzo' : 'Schizzo'}</h3><div class="sub" style="margin:0">Piano: ${esc(SK.label)}</div></div><button class="ib" data-skact="exit" title="Esci dallo schizzo"><svg class="ic"><use href="#i-x"/></svg></button></div>
   ${SKD.edit ? '' : `<div class="row" style="margin-top:8px"><button class="btn sm ${SKD.pick ? 'pri' : ''}" data-skact="pick">Scegli una faccia…</button>${SK === GROUND ? '' : '<button class="btn sm" data-skact="ground">Piano di stampa</button>'}</div>`}
-  <p class="hint">${skOpt.mode === 'curve' ? '<b>Curva</b>: clic e trascina per piegare il tratto (Bézier).' : '<b>Retta</b>: clic per aggiungere punti.'} Trascina punti e maniglie per correggerli; Maiusc = angoli a 15°; Ctrl+clic su un pezzo = disegna su quella faccia.${SKD.closed ? ' Contorno chiuso: tocca il contorno per inserire un punto.' : ''}</p>
+  <p class="hint">${skOpt.mode === 'curve' ? '<b>Curva</b>: clic e trascina per piegare il tratto (Bézier).' : skOpt.mode === 'spline' ? '<b>Spline</b>: clic per i punti, la curva passa morbida per ognuno (maniglie automatiche).' : '<b>Retta</b>: clic per aggiungere punti.'} Trascina punti e maniglie per correggerli; doppio clic su un punto = curvo ↔ spigolo; Maiusc = angoli a 15°; Ctrl+clic su un pezzo = disegna su quella faccia.${SKD.closed ? ' Contorno chiuso: tocca il contorno per inserire un punto.' : ''}</p>
   <h4>Punto preciso (mm, sul piano)</h4>
   <div class="grid3">${fld('X', 'skX', store.get('f3skX', 0))}${fld('Y', 'skY', store.get('f3skY', 0))}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="addpt">Aggiungi</button></div></div>
   <div class="grid3" style="margin-top:6px">${fld('Lunghezza', 'skL', store.get('f3skL', 10))}${fld('Angolo °', 'skA', store.get('f3skA', 0), 15)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="addseg" ${N ? '' : 'disabled'}>Segmento</button></div></div>
-  ${sel ? `<div class="card"><b>Punto ${SKD.sel + 1}${sel.i || sel.o ? ' · liscio' : ' · spigolo'}</b><div class="grid2">${fld('X', 'skPX', sel.p[0])}${fld('Y', 'skPY', sel.p[1])}</div>
-   <div class="row" style="margin-top:6px">${sel.i || sel.o ? '<button class="btn sm" data-skact="corner">Spigolo vivo</button>' : '<button class="btn sm" data-skact="smooth">Rendi curvo</button>'}<button class="btn sm red" data-skact="delpt">Elimina punto</button></div></div>` : ''}
+  ${sel ? `<div class="card"><b>Punto ${SKD.sel + 1}${sel.a ? ' · curvo automatico' : sel.i || sel.o ? ' · curvo (maniglie libere)' : ' · spigolo'}</b><div class="grid2">${fld('X', 'skPX', sel.p[0])}${fld('Y', 'skPY', sel.p[1])}</div>
+   <div class="row" style="margin-top:6px">${sel.a || sel.i || sel.o ? '<button class="btn sm" data-skact="corner">Spigolo vivo</button>' : ''}${sel.a ? '' : `<button class="btn sm" data-skact="smooth">${sel.i || sel.o ? 'Maniglie automatiche' : 'Rendi curvo'}</button>`}<button class="btn sm red" data-skact="delpt">Elimina punto</button></div></div>` : ''}
   <h4>Forme (centrate su X, Y)</h4>
   <div class="grid3"><div class="fld"><label>Forma</label><select id="skShape">${Object.entries(SHAPES).map(([k, v]) => `<option value="${k}" ${k === skOpt.shape ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
    ${fld(sh[1], 'skSA', skOpt.a)}${sh[2] ? fld(sh[2], 'skSB', skOpt.b) : sh[3] ? fld(sh[3], 'skSN', skOpt.n, 1) : ''}</div>
@@ -1472,6 +1691,11 @@ function sketchPanelChange(t) {
     return;
   }
   if (t.id === 'refO' && S.ref) { S.ref.op = v / 100; refChanged(); return; }
+  if (t.id === 'skTT' || t.id === 'skTD' || t.id === 'skTS') {
+    if (t.id === 'skTT') skOpt.tt = v; else if (t.id === 'skTD') skOpt.td = v; else skOpt.ts = t.checked; saveSkOpt();
+    if (SKD.traceSeed && JSON.stringify(SKD.pts) === SKD.traceJSON) autoTrace(SKD.traceSeed === 'auto' ? null : SKD.traceSeed, true);
+    return;
+  }
   if (['refW', 'refX', 'refY', 'refR'].includes(t.id) && S.ref) { if (!isFinite(v) || (t.id === 'refW' && v <= 0)) return; S.ref[{ refW: 'w', refX: 'x', refY: 'y', refR: 'rot' }[t.id]] = r2(v); refChanged(); return; }
   if (t.id === 'skShape') { skOpt.shape = t.value; saveSkOpt(); renderInspector(); return; }
   if (t.id === 'refD' || !isFinite(v)) return;   // refD si legge con «Applica»: ridisegnare qui farebbe perdere il clic
@@ -1498,7 +1722,9 @@ function sketchPanelClick(t) {
   else if (a === 'undo') skUndo();
   else if (a === 'refon') { S.ref.on = !S.ref.on; SKD.cal = null; refChanged(true); }
   else if (a === 'refdel') { S.ref = null; SKD.cal = null; refChanged(true); }
-  else if (a === 'cal') { SKD.cal = []; skChanged(); toast('Tocca due punti sulla foto di cui conosci la distanza'); }
+  else if (a === 'cal') { SKD.cal = []; SKD.trace = false; skChanged(); toast('Tocca due punti sulla foto di cui conosci la distanza'); }
+  else if (a === 'trace') { SKD.trace = !SKD.trace; SKD.cal = null; skChanged(); if (SKD.trace) toast('Tocca dentro la forma da ricalcare'); }
+  else if (a === 'traceauto') { SKD.trace = false; autoTrace(null); }
   else if (a === 'calno') { SKD.cal = null; skChanged(); }
   else if (a === 'calok') {
     const [p1, p2] = SKD.cal, d = len2(sub2(p2, p1)), real = val('refD'), R = S.ref; if (!(d > 0.01 && real > 0)) return;
@@ -1506,6 +1732,7 @@ function sketchPanelClick(t) {
     SKD.cal = null; refChanged(true); toast(`Scala calibrata: la foto è larga ${fmt(R.w)} mm`);
   }
 }
+$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } });
 $('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref && S.tool === 'sketch') { S.ref.op = e.target.value / 100; drawSketch(); } });
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1563,7 +1790,7 @@ canvas.addEventListener('pointerdown', e => {
       const n = node(S.sel);
       const p0 = toPx(arrowState.c), p1 = toPx(arrowState.c.clone().addScaledVector(arrowState.n, 10));
       const v = new THREE.Vector2(p1.x - p0.x, p1.y - p0.y); let ppm = v.length() / 10; if (ppm < 0.05) { v.set(0, -1); ppm = 1; }
-      drag = { snap: snapshot(), base: structuredClone(n), dir: v.normalize(), ppm, x: e.clientX, y: e.clientY, delta: 0, face: S.face };
+      drag = { snap: snapshot(), base: structuredClone(n), dir: v.normalize(), ppm, x: e.clientX, y: e.clientY, delta: 0, face: S.face, deform: deformOn() };
       orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopPropagation();
     }
   }
@@ -1597,7 +1824,9 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; const st = S.snap > 0 ? Math.min(S.snap, 1) : 0.5;
   const delta = Math.round(((dx * drag.dir.x + dy * drag.dir.y) / drag.ppm) / st) * st;
   if (delta === drag.delta) return; drag.delta = delta;
-  const i = S.nodes.findIndex(n => n.id === S.sel); const nn = structuredClone(drag.base); pushPull(nn, drag.face, delta); S.nodes[i] = nn;
+  const i = S.nodes.findIndex(n => n.id === S.sel); const nn = structuredClone(drag.base);
+  if (drag.deform) { S.face = deformBy(nn, drag.face, delta); S.nodes[i] = nn; sync(); renderStats(); invalidate(); labels.drag = { at: arrowState.c.clone(), text: `Deforma ${delta >= 0 ? '+' : ''}${fmt(delta)} mm → ${deformText(nn, S.face)}` }; return; }
+  pushPull(nn, drag.face, delta); S.nodes[i] = nn;
   if (!faceIds(nn).includes(S.face) && S.face !== 'sides') S.face = null;
   sync(); renderStats();
   const fi = S.face ? faceInfo(nn, S.face) : null; invalidate(); labels.drag = { at: arrowState.c.clone(), text: `${delta >= 0 ? '+' : ''}${fmt(delta)} mm${fi && !fi.group ? ' → spessore ' + fmt(fi.t) : ''}` };
@@ -1858,8 +2087,8 @@ addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); skUndo(); return; }
     if (k === 'enter') { finishSketch(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); skDeletePoint(); return; }
-    if (!e.ctrlKey && !e.metaKey && (k === 'l' || k === 'b')) { skOpt.mode = k === 'l' ? 'line' : 'curve'; saveSkOpt(); skChanged(); return; }
-    if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.cal)) { SKD.pick = false; SKD.sel = -1; SKD.cal = null; skChanged(); return; }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (k === 'l' || k === 'b' || k === 's')) { skOpt.mode = { l: 'line', b: 'curve', s: 'spline' }[k]; saveSkOpt(); skChanged(); return; }
+    if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.cal || SKD.trace)) { SKD.pick = false; SKD.sel = -1; SKD.cal = null; SKD.trace = false; skChanged(); return; }
   }
   if (k === 'escape') { endMode(); setTool('select'); clearSel(); changed(); return; }
   if (!act) return;
@@ -2091,8 +2320,13 @@ function sanitize(list) {
     if (r.mods && typeof r.mods === 'object') { const m = {}; for (const k of Object.keys(r.mods).slice(0, 300)) { const v = r.mods[k]; if (EDGE_ID.test(k) && v && (v.k === 'f' || v.k === 'c') && Number(v.r) > 0) m[k] = { k: v.k, r: r2(Math.min(500, Number(v.r))) }; } if (Object.keys(m).length) n.mods = m; }
     if (r.type === 'extrude') { let pts = (Array.isArray(r.pts) ? r.pts : []).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, 400).map(q => [r2(+q[0]), r2(+q[1])]); if (pts.length < 3) continue; if (polyArea(pts) < 0) { pts = pts.reverse(); delete n.mods; } n.pts = pts;
       const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
-      if (Array.isArray(r.sk) && r.sk.length >= 3 && r.sk.length <= 200) { const sk = r.sk.map(q => { const o = { p: pair(q?.p) }; for (const h of ['i', 'o']) { const v = pair(q?.[h]); if (v && (v[0] || v[1])) o[h] = v; } return o; }); if (sk.every(q => q.p)) n.sk = sk; } }
+      if (Array.isArray(r.sk) && r.sk.length >= 3 && r.sk.length <= 200) { const sk = r.sk.map(q => { const o = { p: pair(q?.p) }; if (q?.a) o.a = 1; for (const h of ['i', 'o']) { const v = pair(q?.[h]); if (v && (v[0] || v[1])) o[h] = v; } return o; }); if (sk.every(q => q.p)) n.sk = sk; } }
     if (r.type === 'mesh') n.mid = mid;
+    if (r.tap && typeof r.tap === 'object' && TAP_TYPES.includes(r.type)) {
+      const t = {}, cl = (v, a, b) => Math.min(b, Math.max(a, v));
+      for (const c of ['t', 'b']) { const a = r.tap[c]; if (Array.isArray(a) && a.length === 4 && a.every(v => isFinite(v))) { const v = [cl(+a[0], 0.01, 100), cl(+a[1], 0.01, 100), cl(+a[2], -5000, 5000), cl(+a[3], -5000, 5000)].map(r4); if (r.type === 'tube') v[1] = v[0]; if (!v.every((x, j) => Math.abs(x - TAP_ID[j]) < 1e-4)) t[c] = v; } }
+      if (Object.keys(t).length) n.tap = t;
+    }
     out.push(n);
   }
   const cnt = {}; out.forEach(n => { if (n.g) cnt[n.g] = (cnt[n.g] || 0) + 1; }); out.forEach(n => { if (n.g && cnt[n.g] < 2) delete n.g; });
@@ -2130,6 +2364,7 @@ Ogni corpo: {"id","name","type","p":{parametri},"pos":[x,y,z],"rot":[rx,ry,rz],"
     "v<i>" = spigolo lungo l'estrusione al vertice i; "t<i>" / "b<i>" = spigolo del segmento dal vertice i al vertice i+1 sulla faccia superiore / inferiore dell'estrusione.
   cylinder e cone: "top", "bot" = bordi circolari. tube: "to","ti","bo","bi" (top/bottom, esterno/interno).
   Il raggio di un raccordo non deve superare metà delle facce adiacenti.
+- "tap" (facoltativo, solo box, prism, extrude, tube): deformazione a tronco. {"t":[sx,sy,dx,dy],"b":[sx,sy,dx,dy]} = scala X/Y e spostamento X/Y (mm, assi del corpo) del tappo superiore "t" o inferiore "b" rispetto al profilo; tra i due la forma varia in modo lineare. Mantienilo nei corpi che lo hanno (pos resta il centro del profilo non deformato).
 
 REGOLE DI MODIFICA
 1. Mantieni gli "id" dei corpi esistenti che conservi; i corpi nuovi hanno id nuovi brevi (es. "n1").
