@@ -20,9 +20,12 @@ Poi apri http://localhost:5173
 ## Funzioni
 
 - Primitive: parallelepipedo, cilindro, tubo, sfera, cono, prisma, cuneo, toro
-- Schizzo sul piano di stampa o su una faccia piana: rette, curve di Bézier e spline (curva morbida che passa per i punti, maniglie automatiche; doppio clic = curvo ↔ spigolo), punti e maniglie modificabili, coordinate o lunghezza/angolo, forme (rettangolo, cerchio, poligono, asola), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
+- Schizzo sul piano di stampa o su una faccia piana: rette, curve di Bézier e spline (curva morbida che passa per i punti, maniglie automatiche; doppio clic = curvo ↔ spigolo), punti e maniglie modificabili, coordinate o lunghezza/angolo, forme da trascinare o con misure (rettangolo anche arrotondato, cerchio, ellisse, poligono/esagono, triangolo, stella, asola), più contorni per schizzo (quelli interni diventano fori), estrusione fuori/dentro/simmetrica come corpo, foro o parte del pezzo; «Modifica schizzo» lo riapre
 - Selezione: clic = corpo, Ctrl+clic = faccia, spigoli evidenziati al passaggio del mouse
 - Selezione multipla: Alt+clic aggiunge o toglie un oggetto, Alt+trascina (o lo strumento Riquadro) seleziona gli oggetti che il riquadro tocca, Ctrl+A tutto; gli oggetti scelti si spostano, colorano, duplicano, eliminano o uniscono insieme
+- Allinea (sinistra/centro/destra in X, Y, Z) rispetto alla selezione o all'ultimo oggetto scelto, Distribuisci con spazio uguale
+- Separa: un pezzo composto torna in corpi indipendenti, un STL con più parti staccate diventa un corpo per parte
+- Tema scuro all'avvio; faccia selezionata evidenziata in giallo
 - Deforma faccia: cambia le misure (e la posizione) solo della faccia scelta, l'opposta resta uguale (cilindro → tronco di cono, parallelepipedo → tronco di piramide)
 - Push/pull delle facce con la freccia, raccordi e smussi sui singoli spigoli (anche con la rotellina)
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
