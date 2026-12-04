@@ -346,7 +346,8 @@ setTimeout(()=>{if(!window.__f3ok){const t=document.getElementById('toast');t.st
  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
  "three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js",
- "three-bvh-csg":"https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.16/build/index.module.js"
+ "three-bvh-csg":"https://cdn.jsdelivr.net/npm/three-bvh-csg@0.0.16/build/index.module.js",
+ "manifold-3d":"https://cdn.jsdelivr.net/npm/manifold-3d@3.5.5/manifold.js"
 }}
 </script>
 <script type="module">
@@ -355,7 +356,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 window.__f3ok = true;
 
 /* ============ utilità ============ */
@@ -519,30 +519,90 @@ function sweepCutter(poly, z, sgn, kind, r, e0, e1, loop) {
   });
   const out = [], tri = (A, B, C) => out.push(...A, ...B, ...C), m = sec.length;
   for (let j = 0; j < (loop ? n : n - 1); j++) { const R = rings[j], Q = rings[(j + 1) % n]; for (let k = 0; k < m; k++) { const k2 = (k + 1) % m; tri(R[k], Q[k], Q[k2]); tri(R[k], Q[k2], R[k2]); } }
-  if (!loop) for (const [R, f] of [[rings[0], 1], [rings[n - 1], 0]]) for (let k = 1; k < m - 1; k++) f ? tri(R[0], R[k + 1], R[k]) : tri(R[0], R[k], R[k + 1]);
+  if (!loop) for (const [R, f] of [[rings[0], 0], [rings[n - 1], 1]]) for (let k = 1; k < m - 1; k++) f ? tri(R[0], R[k + 1], R[k]) : tri(R[0], R[k], R[k + 1]);
   let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
   if (signedVol(g) < 0) { g.setAttribute('position', new THREE.Float32BufferAttribute(flipTris(out), 3)); }
   g.computeVertexNormals(); return g;
 }
-let CSG = null, csgPendingGeo = false;
+let CSG = null, csgPendingGeo = false, bvhGeoUsed = false;
+/* ============ booleane robuste: Manifold (WASM) ============
+   unioni, fori e raccordi dei tappi passano da Manifold, che dà sempre un solido chiuso anche con facce complanari
+   (fondi o cime alla stessa quota). Se non si carica, o un corpo non è chiuso (STL difettoso), si ripiega su three-bvh-csg. */
+let MF = null;
+function toMF(g, own) {   // geometria → Manifold (vertici saldati); own = lista dove registrare gli oggetti da liberare
+  const a = (g.index ? g.toNonIndexed() : g).attributes.position.array, map = new Map(), vp = [], tv = [];
+  const vid = i => { const k = Math.round(a[i] * 1e4) + ',' + Math.round(a[i + 1] * 1e4) + ',' + Math.round(a[i + 2] * 1e4); let v = map.get(k); if (v === undefined) { v = vp.length / 3; map.set(k, v); vp.push(a[i], a[i + 1], a[i + 2]); } return v; };
+  for (let i = 0; i < a.length; i += 9) { const x = vid(i), y = vid(i + 3), z = vid(i + 6); if (x !== y && y !== z && x !== z) tv.push(x, y, z); }
+  const mesh = new MF.Mesh({ numProp: 3, vertProperties: new Float32Array(vp), triVerts: new Uint32Array(tv) }); mesh.merge();
+  const m = new MF.Manifold(mesh); own.push(m);
+  if (m.status() !== 'NoError' || m.isEmpty()) throw new Error('corpo non chiuso: ' + m.status());
+  return m;
+}
+function fromMF(m) {
+  const mesh = m.getMesh(), vp = mesh.vertProperties, tv = mesh.triVerts, np = mesh.numProp, out = new Float32Array(tv.length * 3); let n = 0;
+  for (let i = 0; i < tv.length; i++) { const o = tv[i] * np; out[n++] = vp[o]; out[n++] = vp[o + 1]; out[n++] = vp[o + 2]; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out.slice(0, n), 3)); g.computeVertexNormals(); return g;
+}
+/* A ∪ B ∪ … meno (H1 ∪ H2 …); null se Manifold non c'è o un ingresso non è valido */
+function mfBool(adds, subs = []) {
+  if (!MF) return null; const own = [];
+  try {
+    const A = adds.map(g => toMF(g, own)); let r = A.length > 1 ? MF.Manifold.union(A) : A[0]; if (r !== A[0]) own.push(r);
+    if (subs.length) { const H = subs.map(g => toMF(g, own)), hu = H.length > 1 ? MF.Manifold.union(H) : H[0]; if (hu !== H[0]) own.push(hu); r = r.subtract(hu); own.push(r); }
+    if (A.length > 1 || subs.length) { r = r.setTolerance(0.01); own.push(r); }   // toglie i triangoli a scaglia lungo i tagli (spostamento < 0,01 mm)
+    return fromMF(r);
+  } catch (e) { console.warn('Manifold: ripiego su three-bvh-csg', e?.message || e); return null; }
+  finally { own.forEach(m => { try { m.delete(); } catch { } }); }
+}
+import('manifold-3d').then(m => m.default()).then(w => { w.setup(); MF = w; partCache = new Map(); if (bvhGeoUsed) { clearGeoCache(); bvhGeoUsed = false; sync(); } scheduleCSG(); })
+  .catch(e => console.warn('Manifold non disponibile, uso three-bvh-csg', e?.message || e));
 function buildProf(n, D) {
   const mods = (n.type === 'box' && n.p.r > 0) ? {} : (n.mods || {}); const N = D.pts.length, h = D.h, ch = D.ch;
   const { pts: rp, corners } = roundPoly(D.pts, D.pts.map((_, i) => !ch.smooth[i] && mods['v' + i]), true);
-  let g = new THREE.ExtrudeGeometry(shapeFromPts(rp), { depth: h, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -h / 2);
+  // senza punti doppi o allineati: il triangolatore li salterebbe nei tappi ma non nelle pareti, e il solido non sarebbe chiuso
+  const rpE = rp.filter((P, i) => { const A = rp[(i - 1 + rp.length) % rp.length], B = rp[(i + 1) % rp.length]; return Math.abs((P[0] - A[0]) * (B[1] - P[1]) - (P[1] - A[1]) * (B[0] - P[0])) > 1e-9; });
+  let g = new THREE.ExtrudeGeometry(shapeFromPts(rpE.length > 2 ? rpE : rp), { depth: h, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -h / 2);
   g.deleteAttribute('uv');
-  const cutters = []; const arcDone = new Set();
-  for (const s in ch.list) for (const cap of ['t', 'b']) {
-    const m = mods[cap + s]; if (!m || !(m.r > 0)) continue;
-    const z = cap === 't' ? h / 2 : -h / 2, sgn = cap === 't' ? 1 : -1, r = Math.min(m.r, h * 0.49), small = r * 0.1 + 0.05;
-    const idx = ch.list[s], loop = idx.length === N && ch.smooth[+s], e = chainEnd(ch, s, N);
-    // un solo utensile per tutta la catena, allungato di r verso gli spigoli vivi
-    const poly = loop ? idx.map(i => rp[corners[i][0]]) : [rp[corners[+s][1]], ...idx.slice(1).map(i => rp[corners[i][0]]), rp[corners[e][0]]];
-    cutters.push(sweepCutter(poly, z, sgn, m.k, r, r, r, loop));
-    if (!loop) for (const ci of [+s, e]) { const key = cap + ci; if (arcDone.has(key)) continue; arcDone.add(key); const [cs, ce] = corners[ci]; if (ce > cs) cutters.push(sweepCutter(rp.slice(cs, ce + 1), z, sgn, m.k, r, small, small, false)); }
+  const cutters = []; const arcDone = new Set(), R = rp.length, starts = Object.keys(ch.list).map(Number), endOf = s => chainEnd(ch, s, N);
+  // angolo verticale raccordato: è tangente, quindi il raccordo del tappo ci passa attraverso (come nei CAD: catena tangente)
+  const rnd = i => !ch.smooth[i] && mods['v' + i] && mods['v' + i].k !== 'c' && corners[i][1] > corners[i][0];
+  const arcR = i => { const [cs, ce] = corners[i], A = rp[cs], B = rp[(cs + ce) >> 1], C = rp[ce], d = (P, Q) => Math.hypot(P[0] - Q[0], P[1] - Q[1]), a = d(B, C), b = d(A, C), c = d(A, B), k = Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])); return k > 1e-9 ? a * b * c / (2 * k) : Infinity; };
+  const convex = i => { const A = D.pts[(i - 1 + N) % N], P = D.pts[i], B = D.pts[(i + 1) % N]; return (P[0] - A[0]) * (B[1] - P[1]) - (P[1] - A[1]) * (B[0] - P[0]) > 0; };
+  const prevOf = {}; starts.forEach(s => prevOf[endOf(s)] = s);
+  const same = (a, b) => !!a && !!b && a.r === b.r && (a.k || 'f') === (b.k || 'f');
+  for (const cap of ['t', 'b']) {
+    const z = cap === 't' ? h / 2 : -h / 2, sgn = cap === 't' ? 1 : -1;
+    const cm = {}; starts.forEach(s => { const m = mods[cap + s]; if (m && m.r > 0) cm[s] = m; });
+    if (!Object.keys(cm).length) continue;
+    if (starts.length === 1 && ch.smooth[starts[0]] && ch.list[starts[0]].length === N) {   // profilo tutto liscio: un anello
+      const m = cm[starts[0]]; cutters.push(sweepCutter(rp, z, sgn, m.k, Math.min(m.r, h * 0.49), 0, 0, true)); continue;
+    }
+    for (let more = true; more;) {   // il raccordo si propaga ai lati collegati da angoli raccordati (se non hanno un raccordo loro)
+      more = false;
+      for (const s of starts) { if (!cm[s]) continue; const e = endOf(s), p = prevOf[s];
+        if (rnd(e) && ch.list[e] && !cm[e]) { cm[e] = cm[s]; more = true; }
+        if (rnd(s) && p !== undefined && !cm[p]) { cm[p] = cm[s]; more = true; } }
+    }
+    const joined = s => same(cm[s], cm[endOf(s)]);   // lati vicini con lo stesso raccordo: un solo utensile (unione a 45° negli angoli vivi)
+    const runs = starts.every(s => joined(s)) ? [{ list: starts, loop: true }]
+      : starts.filter(s => cm[s] && !(prevOf[s] !== undefined && joined(prevOf[s]))).map(a => { const list = [a]; let b = a; while (joined(b)) { b = endOf(b); list.push(b); } return { list, loop: false }; });
+    for (const run of runs) {
+      const m = cm[run.list[0]]; let r = Math.min(m.r, h * 0.49);
+      const junc = run.loop ? run.list : run.list.slice(1);   // angoli raccordati attraversati: sul lato convesso il raggio non può superare quello dell'angolo
+      junc.forEach(v => { if (rnd(v) && convex(v)) r = Math.min(r, arcR(v) * 0.95); });
+      if (run.loop) { cutters.push(sweepCutter(rp, z, sgn, m.k, r, 0, 0, true)); continue; }
+      const a = run.list[0], e = endOf(run.list[run.list.length - 1]), i1 = corners[e][0], poly = [];
+      for (let i = corners[a][1], k = 0; k <= R; i = (i + 1) % R, k++) { poly.push(rp[i]); if (i === i1) break; }
+      cutters.push(sweepCutter(poly, z, sgn, m.k, r, r, r, false));   // allungato di r verso gli spigoli vivi
+      const small = r * 0.1 + 0.05;
+      for (const ci of [a, e]) { const key = cap + ci; if (arcDone.has(key)) continue; arcDone.add(key); const [cs, ce] = corners[ci]; if (ce > cs) cutters.push(sweepCutter(rp.slice(cs, ce + 1), z, sgn, m.k, r, small, small, false)); }
+    }
   }
-  if (cutters.length) {
+  const mg = cutters.length && mfBool([g], cutters);
+  if (mg) g = mg;
+  else if (cutters.length) {
     if (!CSG) csgPendingGeo = true;
-    else try {
+    else try { bvhGeoUsed = true;
       const ev = new CSG.Evaluator(); ev.attributes = ['position', 'normal']; ev.useGroups = false;
       const B = x => { const b = new CSG.Brush(x); b.updateMatrixWorld(); return b; };
       // unione ad albero: con molti utensili (bordi curvi) è molto più rapida di quella in fila
@@ -595,6 +655,26 @@ function buildLathe(n, D) {
 
 /* spigoli "veri": tra facce con angolo > soglia. Le suddivisioni interne create dalle booleane
    (giunzioni a T sulle facce piane) non vengono disegnate. */
+/* normali «a spigolo»: in ogni angolo di triangolo media le facce vicine entro thr gradi, pesate per area.
+   Col peso per area una faccia piana grande resta piatta anche dove tocca un raccordo (niente effetto piramide),
+   e i triangoli a scaglia dei tagli non contano. Restituisce una geometria senza indice. */
+function creasedNormals(geo, thr = 30) {
+  const p = (geo.index ? geo.toNonIndexed() : geo).attributes.position.array.slice(), T = p.length / 9, cosT = Math.cos(thr * D2R);
+  const F = new Float64Array(T * 4), groups = new Map(), key = i => Math.round(p[i] * 1e4) + ',' + Math.round(p[i + 1] * 1e4) + ',' + Math.round(p[i + 2] * 1e4);
+  for (let t = 0; t < T; t++) {
+    const i = t * 9, ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2], vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx, l = Math.hypot(cx, cy, cz) || 1e-30;
+    F[t * 4] = cx / l; F[t * 4 + 1] = cy / l; F[t * 4 + 2] = cz / l; F[t * 4 + 3] = l / 2;
+    for (let k = 0; k < 3; k++) { const kk = key(i + k * 3); let g = groups.get(kk); if (!g) groups.set(kk, g = []); g.push(t); }
+  }
+  const nrm = new Float32Array(p.length);
+  for (let t = 0; t < T; t++) for (let k = 0; k < 3; k++) {
+    const i = t * 9 + k * 3, g = groups.get(key(i)); let x = 0, y = 0, z = 0;
+    for (const f of g) { const d = F[f * 4] * F[t * 4] + F[f * 4 + 1] * F[t * 4 + 1] + F[f * 4 + 2] * F[t * 4 + 2]; if (d < cosT && f !== t) continue; const w = F[f * 4 + 3] + 1e-9; x += F[f * 4] * w; y += F[f * 4 + 1] * w; z += F[f * 4 + 2] * w; }
+    const l = Math.hypot(x, y, z) || 1; nrm[i] = x / l; nrm[i + 1] = y / l; nrm[i + 2] = z / l;
+  }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(p, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); return out;
+}
 function featureEdges(geo, thr = 30) {
   const p = (geo.index ? geo.toNonIndexed() : geo).attributes.position.array, cosT = Math.cos(thr * D2R), T = p.length / 9;
   const q = i => Math.round(p[i] * 1e3) + ',' + Math.round(p[i + 1] * 1e3) + ',' + Math.round(p[i + 2] * 1e3);
@@ -602,7 +682,9 @@ function featureEdges(geo, thr = 30) {
   const dot = (s, t) => N[s * 3] * N[t * 3] + N[s * 3 + 1] * N[t * 3 + 1] + N[s * 3 + 2] * N[t * 3 + 2];
   for (let t = 0; t < T; t++) {
     const i = t * 9, ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2], vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
-    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx, l = Math.hypot(cx, cy, cz); if (l * l < 1e-14) continue;
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx, l = Math.hypot(cx, cy, cz);
+    const e2 = Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, (ux - vx) ** 2 + (uy - vy) ** 2 + (uz - vz) ** 2);
+    if (l * l < 1e-14 || l * l < 4e-6 * e2) continue;   // triangolo a scaglia (largo < 2 µm, resta dai tagli): normale inaffidabile, non conta per gli spigoli
     N[t * 3] = cx / l; N[t * 3 + 1] = cy / l; N[t * 3 + 2] = cz / l;
     const K = [q(i), q(i + 3), q(i + 6)];
     for (let e = 0; e < 3; e++) { const kx = K[e], ky = K[(e + 1) % 3]; if (kx === ky) continue; const k = kx < ky ? kx + '|' + ky : ky + '|' + kx; const en = map.get(k); if (en) en.f.push(t); else map.set(k, { a: i + e * 3, b: i + (e + 1) % 3 * 3, f: [t] }); }
@@ -638,7 +720,7 @@ function buildGeo(n, D) {
   else g = new THREE.BoxGeometry(10, 10, 10);
   if (D.tap) { tapGeo(g, D); if (!smooth) g.computeVertexNormals(); }
   if (g.attributes.uv) g.deleteAttribute('uv');
-  if (smooth) g = toCreasedNormals(g, 32 * D2R); else if (!g.attributes.normal) g.computeVertexNormals();
+  if (smooth) g = creasedNormals(g, 32); else if (!g.attributes.normal) g.computeVertexNormals();
   g.computeBoundingBox();
   return g;
 }
@@ -1045,11 +1127,11 @@ function computeParts() {
   for (const [k, mem] of groups) {
     const pb = modelBox(false, mem);
     const hs = holes.filter(h => (h.g ? h.g === k : true) && boxOfNode(h).intersectsBox(pb));
-    const key = (ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
+    const key = (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
     let e = partCache.get(key);
     if (!e) {
-      let geo = null, bad = !ev;
-      if (ev) try {
+      let geo = mfBool(mem.map(bakedGeo), hs.map(bakedGeo)), bad = !ev && !geo;
+      if (!geo && ev) try {
         let res = brush(bakedGeo(mem[0]));
         for (let i = 1; i < mem.length; i++) res = ev.evaluate(res, brush(bakedGeo(mem[i])), CSG.ADDITION);
         for (const h of hs) res = ev.evaluate(res, brush(bakedGeo(h)), CSG.SUBTRACTION);
@@ -1069,7 +1151,7 @@ const volumeOf = g => Math.abs(signedVol(g));
 let lastStats = null;
 const OVER = Math.cos(45 * D2R);
 function previewMesh(part) {
-  const g = toCreasedNormals(part.geo.clone(), 30 * D2R); const pos = g.attributes.position;
+  const g = creasedNormals(part.geo, 30); const pos = g.attributes.position;
   const col = new Float32Array(pos.count * 3), base = new THREE.Color(part.color), red = new THREE.Color(0xe5484d);
   const a = V3(), b = V3(), c = V3(), n = V3(), t = V3(); let over = 0; const showOver = $('#pbOver').checked;
   for (let i = 0; i < pos.count; i += 3) {

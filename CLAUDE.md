@@ -9,7 +9,7 @@ Rispondi e scrivi i testi dell'interfaccia in **italiano**. L'utente usa l'app s
 - `forma3d-standalone.html` – build a file unico (HTML + JS inline) per pubblicarla come artifact su claude.ai.
   Per rigenerarla: sostituisci `<script type="module" src="./src/app.js"></script>` con il contenuto di `src/app.js` dentro `<script type="module">`.
 
-Dipendenze da CDN (import map in `index.html`): three@0.160.0 (+ addons), three-mesh-bvh@0.7.3, three-bvh-csg@0.0.16.
+Dipendenze da CDN (import map in `index.html`): three@0.160.0 (+ addons), three-mesh-bvh@0.7.3, three-bvh-csg@0.0.16, manifold-3d@3.5.5 (WASM, booleane robuste).
 
 ## Modello dati (stato `S.nodes`)
 
@@ -52,6 +52,9 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 - Undo/redo: `commit(fn)` salva lo snapshot prima della modifica; `changed()` ridisegna tutto, salva in localStorage (`f3proj`) e programma il salvataggio sulla scrivania. Undo/redo sono per progetto (si azzerano aprendone un altro).
 - Render su richiesta: il loop disegna solo se `dirty`. Chi cambia la scena fuori da `sync`/`updateGizmos`/`changed` deve chiamare `invalidate()`.
 - Memoria GPU: per svuotare un gruppo di helper usa `clearGroup(g)` (libera le geometrie); materiali degli helper condivisi in `M`, sfera unitaria `DOT` + `marker()`. `gcache` è LRU (200 voci) e libera le geometrie scartate.
+- Booleane robuste: `mfBool(adds, subs)` usa Manifold (`MF`, caricato in modo asincrono; `toMF` salda i vertici, `fromMF`) per unioni/fori di `computeParts` e per gli utensili dei raccordi in `buildProf`. Se Manifold manca o un ingresso non è chiuso (es. STL difettoso) restituisce null e si ripiega su three-bvh-csg (che sbaglia con facce complanari). Gli ingressi devono essere solidi chiusi e orientati: `sweepCutter` e `buildProf` (che toglie i punti allineati prima di estrudere) lo garantiscono.
+- Raccordi dei tappi in `buildProf`: il raccordo si propaga attraverso gli angoli verticali raccordati (catena tangente), lati vicini con lo stesso raccordo formano un solo utensile (giunzione a 45° negli angoli vivi), sugli angoli convessi raccordati il raggio è limitato a quello dell'angolo.
+- Normali: `creasedNormals(g, gradi)` (pesate per area, niente effetto piramide sulle facce piane); `featureEdges` ignora i triangoli a scaglia (< 2 µm).
 - Booleane: `computeParts` tiene in `partCache` il risultato CSG di ogni parte (chiave = forma e posizione dei corpi e dei fori che la toccano), così si ricalcola solo la parte modificata.
 
 ## Verifica
