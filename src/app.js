@@ -54,11 +54,20 @@ const meshStore = {};
 const S = {
   nodes: [], sel: null, face: null, edges: [], level: 'body', tool: 'select', filt: 'auto', preview: false, mode: null,
   bed: store.get('f3bed', { x: 220, y: 220, z: 250 }), snap: store.get('f3snap', 1), dens: store.get('f3dens', 1.24),
-  undo: [], redo: [], ai: [], measure: [], msel: []
+  undo: [], redo: [], ai: [], measure: [], msel: [], fsel: [], xray: store.get('f3xray', false)
 };
 const snapshot = () => JSON.stringify({ n: S.nodes, name: $('#pname').value });
 function pushUndo(snap) { S.undo.push(snap ?? snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
-function clearSel() { S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; }
+function clearSel() { S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; S.fsel = []; }
+/* più facce: S.fsel = [{id, fid}] (≥ 2, anche di oggetti diversi) con Ctrl+clic; l'ultima è anche S.sel / S.face */
+const isMultiFace = () => S.fsel.length > 1;
+function checkFsel() {
+  if (!S.fsel.length) return;
+  const ok = S.level === 'face' && S.fsel.some(f => f.id === S.sel && f.fid === S.face);
+  S.fsel = ok ? S.fsel.filter(f => { const n = node(f.id); return n && faceIds(n).includes(f.fid); }) : [];
+  if (S.fsel.length < 2) S.fsel = [];
+}
+const faceList = () => isMultiFace() ? S.fsel.map(f => ({ n: node(f.id), fid: f.fid })) : S.face && node(S.sel) ? [{ n: node(S.sel), fid: S.face }] : [];
 function restore(str) { const o = JSON.parse(str); S.nodes = o.n; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const node = id => S.nodes.find(n => n.id === id);
@@ -768,7 +777,7 @@ const arrowState = { c: V3(), n: V3() };
 
 /* ============ costruzione scena ============ */
 const matCache = {};
-function solidMat(color, lvl) { const k = color + lvl; return matCache[k] ||= new THREE.MeshStandardMaterial({ color, roughness: .62, metalness: .05, emissive: lvl ? 0x2f6bff : 0, emissiveIntensity: lvl === 2 ? .28 : lvl === 1 ? .12 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); }
+function solidMat(color, lvl) { const x = S.xray, k = color + lvl + (x ? 'x' : ''); return matCache[k] ||= new THREE.MeshStandardMaterial({ color, roughness: .62, metalness: .05, emissive: lvl ? 0x2f6bff : 0, emissiveIntensity: lvl === 2 ? .28 : lvl === 1 ? .12 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: x, opacity: x ? (lvl ? .5 : .3) : 1, depthWrite: !x }); }
 function isxMat(sel) { const k = 'isx' + sel; return matCache[k] ||= new THREE.MeshStandardMaterial({ color: 0x8b5cf6, transparent: true, opacity: sel ? .5 : .26, depthWrite: false, roughness: .5 }); }
 function holeMat(sel) { const k = 'hole' + sel; return matCache[k] ||= new THREE.MeshStandardMaterial({ color: 0xe5484d, transparent: true, opacity: sel ? .55 : .32, depthWrite: false, roughness: .5 }); }
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b1f24, transparent: true, opacity: .55 });
@@ -788,11 +797,11 @@ function sync() {
     const { g, edges } = geoOf(n);
     const ghost = n.hole || n.isx, m = new THREE.Mesh(g, n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv));
     m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = ghost ? 2 : 0;
-    m.castShadow = !ghost; m.add(new THREE.LineSegments(edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat)); bodies.add(m); meshById[n.id] = m;
+    m.castShadow = !ghost && !S.xray; m.add(new THREE.LineSegments(edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat)); bodies.add(m); meshById[n.id] = m;
   }
   bodies.visible = !S.preview; updateGizmos();
 }
-let faceOverlay = null; const edgeOverlay = new THREE.Group(); helpers.add(edgeOverlay);
+let faceOverlay = null, faceOverlays = []; const edgeOverlay = new THREE.Group(); helpers.add(edgeOverlay);
 /* faccia selezionata: gialla, si distingue dal corpo blu */
 const faceMat = new THREE.MeshBasicMaterial({ color: 0xffd400, transparent: true, opacity: .72, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const edgeSelMat = new THREE.MeshBasicMaterial({ color: 0x2f6bff, depthTest: false, transparent: true, opacity: .95 });
@@ -809,6 +818,7 @@ const camDist = () => camera.position.distanceTo(orbit.target);
 function updateGizmos() {
   invalidate();
   if (faceOverlay) { faceOverlay.parent?.remove(faceOverlay); faceOverlay.geometry.dispose(); faceOverlay = null; }
+  faceOverlays.forEach(o => { o.parent?.remove(o); o.geometry.dispose(); }); faceOverlays = []; checkFsel();
   clearGroup(edgeOverlay); arrow.visible = false; tc.detach();
   const n = node(S.sel); const m = n && meshById[n.id];
   if (!m || S.preview) return;
@@ -823,8 +833,9 @@ function updateGizmos() {
     return;
   }
   for (const id of S.edges) { const t = edgeTube(n, id, edgeSelMat, 1); if (t) { t.renderOrder = 998; edgeOverlay.add(t); } }
+  for (const f of S.fsel) { if (f.id === n.id && f.fid === S.face) continue; const nm = node(f.id), mm = meshById[f.id]; if (!nm || !mm) continue; const o = new THREE.Mesh(faceInfo(nm, f.fid).og, faceMat); o.renderOrder = 5; mm.add(o); faceOverlays.push(o); }
   if (S.face) { const fi = faceInfo(n, S.face); faceOverlay = new THREE.Mesh(fi.og, faceMat); faceOverlay.renderOrder = 5; m.add(faceOverlay);
-    if (S.tool === 'select' && (canPush(n, S.face) || deformOn())) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
+    if (S.tool === 'select' && (isMultiFace() ? faceList().every(f => canPush(f.n, f.fid)) : canPush(n, S.face) || deformOn())) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
   if (S.tool === 'scale') scaleGizmo();
   if (S.tool === 'move' || S.tool === 'rotate') {
     const ms = groupOf(n); const b = modelBox(true, ms); pivot.position.copy(b.getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
@@ -976,7 +987,7 @@ function renderMultiPanel(el) {
 }
 const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" style="margin-right:4px;${ax === 2 ? 'transform:rotate(-90deg)' : ax === 1 ? 'transform:rotate(90deg)' : ''}"><rect x="${m === 0 ? 1 : m === 1 ? 7.25 : 13.5}" y="1" width="1.5" height="14"/><rect x="${m === 0 ? 3 : m === 1 ? 4 : 5}" y="3.5" width="${m === 1 ? 8 : 8}" height="3" rx=".6" opacity=".75"/><rect x="${m === 0 ? 3 : m === 1 ? 5.5 : 8}" y="9.5" width="5" height="3" rx=".6" opacity=".75"/></svg>`;
 function renderInspector() {
-  const el = $('#insp'); const n = node(S.sel);
+  checkFsel(); const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
   if (S.wallEdit && !(S.wallEdit === S.sel && !isMulti() && n)) S.wallEdit = null;
   $('#tWall')?.classList.toggle('on', !!S.wallEdit);
@@ -999,6 +1010,15 @@ function renderInspector() {
   if (S.level === 'edge' && S.edges.length) {
     ctx = `<div class="card"><b>${S.edges.length === 1 ? '1 spigolo selezionato' : S.edges.length + ' spigoli selezionati'}</b><span style="font-size:12.5px">${S.edges.map(id => n.mods?.[id] ? `${id}: ${n.mods[id].k === 'f' ? 'raccordo' : 'smusso'} ${fmt(n.mods[id].r)}` : '').filter(Boolean).join(' · ') || 'Spigolo vivo'}</span>
     ${edgeTools('Misura mm', S.edges.join(','))}<p class="hint">${S.filt === 'edge' ? 'Tocca altri spigoli per aggiungerli alla selezione.' : 'Per selezionarne più di uno attiva «Spigoli» nella barra.'} Col mouse: rotellina sopra lo spigolo per regolare la misura, tasto C per passare da raccordo a smusso.</p></div>`;
+  } else if (S.face && isMultiFace()) {
+    const fl = faceList(), allPush = fl.every(f => canPush(f.n, f.fid)), nb = new Set(fl.map(f => f.n.id)).size;
+    const eids = [...new Set(fl.flatMap(f => faceInfo(f.n, f.fid).edges.map(e => f.n.id + '@' + e)))];
+    ctx = `<div class="card"><b>${fl.length} facce selezionate${nb > 1 ? ` su ${nb} oggetti` : ''}</b>
+    <div style="margin-top:4px">${fl.map(f => `<div style="display:flex;align-items:center;font-size:12.5px;gap:4px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${nb > 1 ? esc(f.n.name) + ' · ' : ''}${esc(faceInfo(f.n, f.fid).label)}</span><button class="kx" data-funsel="${esc(f.n.id)}|${esc(f.fid)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
+    ${allPush ? `<div class="row" style="margin-top:8px;align-items:flex-end"><div class="fld" style="width:84px"><label>Sposta di mm</label><input type="number" inputmode="decimal" step="0.5" id="ppv" value="1"></div>
+    <button class="btn sm" data-pp="-">−</button><button class="btn sm" data-pp="+">+</button><button class="btn sm pri" data-pp="go">Applica</button></div>` : '<p class="hint">Alcune di queste facce non si possono spostare.</p>'}
+    ${eids.length ? edgeTools('Bordi delle facce mm', eids.join(',')) : ''}
+    <p class="hint">Ctrl+clic su un'altra faccia la aggiunge, su una già scelta la toglie; clic sul vuoto o Esc per ricominciare. ${allPush ? 'La freccia blu sposta tutte le facce della stessa misura.' : ''}</p></div>`;
   } else if (S.face) {
     const fi = faceInfo(n, S.face); const push = canPush(n, S.face), dfm = canDeform(n, S.face);
     ctx = `<div class="card"><b>${esc(fi.label)}</b><span style="font-size:12.5px">${fi.group ? `perimetro ${fmt(fi.a)} mm · altezza ${fmt(fi.b)} mm` : `${fmt(fi.a)} × ${fmt(fi.b)} mm · spessore ${fmt(fi.t)} mm`}</span>
@@ -1433,6 +1453,12 @@ $('#boolPop').addEventListener('click', e => { const t = e.target.closest('[data
 $('#boolPop').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeBoolPop(); $('#tBool').focus(); } });
 addEventListener('pointerdown', e => { if (!$('#boolPop').hidden && !e.target.closest('#boolPop,#tBool')) closeBoolPop(); }, true);
 $('#tWall').onclick = openWall;
+/* raggi X: corpi trasparenti per vedere e scegliere ciò che sta dentro altri oggetti */
+function toggleXray() {
+  S.xray = !S.xray; store.set('f3xray', S.xray); $('#bXray').classList.toggle('on', S.xray); sync();
+  if (S.xray) toast('Trasparenza: clicca di nuovo nello stesso punto per scegliere l\'oggetto o la faccia che sta sotto', 3500);
+}
+$('#bXray').onclick = toggleXray; $('#bXray').classList.toggle('on', S.xray);
 
 /* modalità con tocco sul secondo oggetto */
 function startMode(m) {
@@ -1500,6 +1526,16 @@ $('#insp').addEventListener('click', e => {
   const n = node(S.sel);
   if (t.dataset.lv && n) { setLevel(n, t.dataset.lv); return; }
   if (t.dataset.color && n) { commit(() => n.color = t.dataset.color); return; }
+  if (t.dataset.funsel) {
+    const [id, fid] = t.dataset.funsel.split('|'), list = S.fsel.filter(f => !(f.id === id && f.fid === fid)), last = list[list.length - 1];
+    if (last) { S.sel = last.id; S.face = last.fid; S.level = 'face'; S.edges = []; } S.fsel = list.length > 1 ? list : []; changed(); return;
+  }
+  if (t.dataset.em && n && t.dataset.ids.includes('@')) {   // bordi di più facce, anche di oggetti diversi
+    const r = Math.max(0.1, parseFloat($('#erv')?.value) || EDGE_R()); store.set('f3er', r); if (t.dataset.em !== 'x') store.set('f3ek', t.dataset.em);
+    const by = new Map(); t.dataset.ids.split(',').filter(Boolean).forEach(x => { const [id, eid] = x.split('@'); if (!by.has(id)) by.set(id, []); by.get(id).push(eid); });
+    commit(() => by.forEach((ids, id) => { const m = node(id); if (m) applyEdgeMods(m, ids, t.dataset.em === 'x' ? null : t.dataset.em, r); }));
+    return;
+  }
   if (t.dataset.em && n) {
     const r = Math.max(0.1, parseFloat($('#erv')?.value) || EDGE_R()); store.set('f3er', r);
     const ids = t.dataset.ids.split(',').filter(Boolean); if (t.dataset.em !== 'x') store.set('f3ek', t.dataset.em);
@@ -1522,6 +1558,7 @@ $('#insp').addEventListener('click', e => {
   if (t.dataset.pp && n && S.face) {
     let v = parseFloat($('#ppv').value) || 0;
     if (t.dataset.pp === '-') v = -Math.abs(v); else if (t.dataset.pp === '+') v = Math.abs(v);
+    if (isMultiFace()) { const fl = faceList(); commit(() => fl.forEach(f => { if (faceIds(f.n).includes(f.fid)) pushPull(f.n, f.fid, v); })); return; }
     commit(() => { pushPull(n, S.face, v); if (!faceIds(n).includes(S.face) && S.face !== 'sides') S.face = null; }); return;
   }
   const a = t.dataset.act; if (!a) return;
@@ -2280,7 +2317,8 @@ canvas.addEventListener('pointerdown', e => {
       const n = node(S.sel);
       const p0 = toPx(arrowState.c), p1 = toPx(arrowState.c.clone().addScaledVector(arrowState.n, 10));
       const v = new THREE.Vector2(p1.x - p0.x, p1.y - p0.y); let ppm = v.length() / 10; if (ppm < 0.05) { v.set(0, -1); ppm = 1; }
-      drag = { snap: snapshot(), base: structuredClone(n), dir: v.normalize(), ppm, x: e.clientX, y: e.clientY, delta: 0, face: S.face, deform: deformOn() };
+      drag = { snap: snapshot(), base: structuredClone(n), dir: v.normalize(), ppm, x: e.clientX, y: e.clientY, delta: 0, face: S.face, deform: !isMultiFace() && deformOn() };
+      if (isMultiFace()) { drag.multi = S.fsel.slice(); drag.bases = {}; drag.multi.forEach(f => { drag.bases[f.id] ||= structuredClone(node(f.id)); }); }
       orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopPropagation();
     }
   }
@@ -2314,6 +2352,12 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; const st = S.snap > 0 ? Math.min(S.snap, 1) : 0.5;
   const delta = Math.round(((dx * drag.dir.x + dy * drag.dir.y) / drag.ppm) / st) * st;
   if (delta === drag.delta) return; drag.delta = delta;
+  if (drag.multi) {   // più facce: stessa distanza per tutte, ripartendo ogni volta dalle misure iniziali
+    const done = new Map();
+    for (const f of drag.multi) { let nn = done.get(f.id); if (!nn) { nn = structuredClone(drag.bases[f.id]); done.set(f.id, nn); } if (faceIds(nn).includes(f.fid)) pushPull(nn, f.fid, delta); }
+    done.forEach((nn, id) => { const k = S.nodes.findIndex(x => x.id === id); if (k >= 0) S.nodes[k] = nn; });
+    sync(); renderStats(); invalidate(); labels.drag = { at: arrowState.c.clone(), text: `${delta >= 0 ? '+' : ''}${fmt(delta)} mm · ${drag.multi.length} facce` }; return;
+  }
   const i = S.nodes.findIndex(n => n.id === S.sel); const nn = structuredClone(drag.base);
   if (drag.deform) { S.face = deformBy(nn, drag.face, delta); S.nodes[i] = nn; sync(); renderStats(); invalidate(); labels.drag = { at: arrowState.c.clone(), text: `Deforma ${delta >= 0 ? '+' : ''}${fmt(delta)} mm → ${deformText(nn, S.face)}` }; return; }
   pushPull(nn, drag.face, delta); S.nodes[i] = nn;
@@ -2370,12 +2414,18 @@ function marqueeSelect(m) {
   setMulti(ids); changed(); if (ids.length) openInsp();
   toast(ids.length ? `${ids.length} ${ids.length === 1 ? 'oggetto selezionato' : 'oggetti selezionati'}` + (ids.length > 1 && m.mouse ? ' · Alt+clic per aggiungere o togliere' : '') : 'Nessun oggetto nel riquadro');
 }
+let lastTap = null;
 function onTap(e) {
   if (S.tool === 'sketch') { sketchTap(e); return; }
   const hits = ray.intersectObjects(S.preview ? resultGroup.children : bodies.children, false);
   if (S.tool === 'measure') { const p = hits[0]?.point || groundPoint(); if (!p) return; if (S.measure.length >= 2) S.measure = []; S.measure.push(p.clone()); drawMeasure(); return; }
   if (S.preview) { toast('Esci da Anteprima per modificare'); return; }
-  const h = hits.find(x => x.object.userData.id);
+  // raggi X: cliccando di nuovo nello stesso punto si passa all'oggetto/faccia successivo lungo il raggio
+  const bh = hits.filter(x => x.object.userData.id); let h = bh[0], cyc = null;
+  if (S.xray && bh.length > 1 && lastTap && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 6 && Date.now() - lastTap.t < 4000) {
+    const k = (lastTap.k + 1) % bh.length; h = bh[k]; cyc = lastTap; lastTap = { x: e.clientX, y: e.clientY, k, t: Date.now() };
+    toast(`Livello ${k + 1} di ${bh.length}: «${node(h.object.userData.id)?.name}»`, 1600);
+  } else lastTap = { x: e.clientX, y: e.clientY, k: 0, t: Date.now() };
   if (S.mode) {
     if (!h) return; const src = node(S.mode.id), tgt = node(h.object.userData.id); if (!src || !tgt) { endMode(); return; }
     if (groupOf(src).includes(tgt)) { toast('Scegli un oggetto diverso (o separalo prima dal pezzo)'); return; }
@@ -2390,7 +2440,7 @@ function onTap(e) {
   if (isMulti()) clearSel();
   const mouse = e.pointerType === 'mouse', ctrl = e.ctrlKey || e.metaKey, add = ctrl || e.shiftKey;
   // spigoli: col mouse quando sono illuminati sotto il puntatore, col dito con il filtro «Spigoli»
-  if (S.filt !== 'face') {
+  if (S.filt !== 'face' && !cyc) {
     const thr = mouse ? (S.filt === 'edge' ? 20 : 9) : (S.filt === 'edge' ? 34 : 0);
     const pe = thr ? pickEdge(e, h) : null;
     if (pe && pe.d < thr) {
@@ -2403,9 +2453,18 @@ function onTap(e) {
   }
   if (!h) { if (S.sel) { clearSel(); changed(); } return; }
   const n = node(h.object.userData.id); const fid = faceFromHit(n, h); const same = S.sel === n.id;
-  if (ctrl || S.filt === 'face') {                                   // Ctrl+clic: faccia (di nuovo sulla stessa: facce laterali)
-    if (same && S.level === 'face' && S.face === fid && hasGroupSel(n, fid)) { S.face = 'sides'; S.level = 'group'; }
-    else { S.face = fid; S.level = 'face'; S.lastFace = fid; }
+  if (ctrl && S.level === 'face' && S.face && S.face !== 'sides' && (isMultiFace() || !(same && S.face === fid))) {   // Ctrl+clic con una faccia già scelta: aggiunge o toglie
+    let list = S.fsel.length ? S.fsel.slice() : [{ id: S.sel, fid: S.face }];
+    if (cyc?.added) list = list.filter(f => !(f.id === cyc.added.id && f.fid === cyc.added.fid));   // raggi X: la faccia più in profondità prende il posto di quella sopra
+    const k = list.findIndex(f => f.id === n.id && f.fid === fid);
+    if (k >= 0 && !cyc) { list.splice(k, 1); const last = list[list.length - 1]; S.fsel = list.length > 1 ? list : []; S.sel = last.id; S.face = last.fid; S.edges = []; changed(); openInsp(); return; }
+    if (k < 0) list.push({ id: n.id, fid }); lastTap.added = k < 0 ? { id: n.id, fid } : null;
+    S.fsel = list.length > 1 ? list : []; S.face = fid; S.level = 'face'; S.lastFace = fid;
+    if (S.fsel.length === 2 && !cyc) toast('Più facce: Ctrl+clic aggiunge o toglie una faccia', 2200);
+  } else if (ctrl || S.filt === 'face') {                            // Ctrl+clic: faccia (di nuovo sulla stessa: facce laterali)
+    S.fsel = [];
+    if (same && S.level === 'face' && S.face === fid && hasGroupSel(n, fid) && !cyc) { S.face = 'sides'; S.level = 'group'; }
+    else { S.face = fid; S.level = 'face'; S.lastFace = fid; lastTap.added = { id: n.id, fid }; }
   } else if (mouse) {                                                 // clic: corpo (di nuovo: pezzo unito)
     S.level = same && S.level === 'body' && n.g ? 'part' : 'body'; S.face = null; S.lastFace = fid;
   } else {                                                            // dito: corpo → faccia → facce laterali → corpo
@@ -2494,14 +2553,14 @@ const ACTIONS = [
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
     ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
-    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
+    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
   ['App', [['desk', 'Scrivania dei progetti', () => openDesk()], ['keys', 'Tasti rapidi', () => openKeys()], ['help', 'Guida', () => $('#bHelp').click()]]]
 ];
 const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
 const COMMON = { all: ['Ctrl+A'], area: ['A'], 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
-  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'] };
+  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'] };
 const PRESETS = {
   predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
     fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], desk: ['D'], keys: ['K'], help: ['?'] }],

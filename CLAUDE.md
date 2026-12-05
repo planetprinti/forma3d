@@ -66,3 +66,5 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 ## Verifica
 
 Non c'è una suite di test. Dopo le modifiche: `node --check src/app.js`, poi prova in browser (`npm start`) con la console aperta.
+- Più facce: `S.fsel = [{id, fid}]` (≥ 2; l'ultima è anche `S.sel`/`S.face`), Ctrl+clic con una faccia già scelta aggiunge/toglie. `isMultiFace()`, `checkFsel()` (pulisce se la selezione cambia), `faceList()`. Contorni gialli extra in `faceOverlays`; freccia e «Sposta di mm» spingono tutte le facce (`drag.multi`); bordi con id `"<nodo>@<spigolo>"`.
+- Raggi X: `S.xray` (`f3xray`, pulsante `#bXray`, Maiusc+X) rende trasparenti i solidi (`solidMat`). Un nuovo clic nello stesso punto (< 6 px, < 4 s) passa al corpo/faccia successivo lungo il raggio (`lastTap`, `cyc`); con Ctrl la faccia più profonda sostituisce quella appena aggiunta.
