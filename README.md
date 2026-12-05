@@ -25,7 +25,7 @@ Poi apri http://localhost:5173
 - Selezione multipla: Alt+clic aggiunge o toglie un oggetto, Alt+trascina (o lo strumento Riquadro) seleziona gli oggetti che il riquadro tocca, Ctrl+A tutto; gli oggetti scelti si spostano, colorano, duplicano, eliminano o uniscono insieme
 - Allinea (sinistra/centro/destra in X, Y, Z) rispetto alla selezione o all'ultimo oggetto scelto, Distribuisci con spazio uguale
 - Ridimensiona: gizmo a cubetti o misure X/Y/Z in mm o in %, con proporzioni bloccabili (la base resta appoggiata)
-- Più facce insieme: Ctrl+clic aggiunge o toglie facce (anche di oggetti diversi), poi spostale tutte insieme o raccordane i bordi
+- Più facce insieme: Ctrl+clic aggiunge o toglie facce (anche di oggetti diversi), poi spostale tutte insieme o raccordane i bordi; con più oggetti selezionati, Ctrl+clic su una faccia (o «Facce sopra/sotto») sceglie la stessa faccia su tutti per estruderli insieme
 - Trasparenza (raggi X, Maiusc+X): vedi gli oggetti nascosti dentro altri; clicca di nuovo nello stesso punto per scegliere l'oggetto o la faccia che sta sotto
 - Booleane dalla barra a sinistra: Unisci, Interseca, Taglia (con scelta dell'oggetto principale; il risultato resta modificabile)
 - Modifica pareti: profilo laterale disegnato a mano (punti, curve di Bézier, forme pronte onda/zig-zag/botte/clessidra/svasata) applicabile a ogni oggetto
