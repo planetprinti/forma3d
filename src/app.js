@@ -94,6 +94,7 @@ const chainEnd = (ch, s, N) => { const l = ch.list[s]; return (l[l.length - 1] +
 function describe(n) {
   const D = describeRaw(n); if (D.k === 'prof') D.ch = chainsOf(D.pts);
   if (n.tap && TAP_TYPES.includes(n.type)) { D.tap = n.tap; D.h = n.p.h; }
+  if (wallOk(n.wall)) { D.wall = wallTable(n.wall); D.wrad = WALL_RADIAL.includes(n.type); }
   return D;
 }
 /* deformazione (rastremazione): n.tap = { t:[sx,sy,dx,dy], b:[sx,sy,dx,dy] } scala e sposta il tappo superiore (t) o inferiore (b)
@@ -103,6 +104,77 @@ function tapAt(T, z, h) { const u = Math.min(1, Math.max(0, z / h + 0.5)), b = T
 function tapV(D, v) { if (D.tap) { const s = tapAt(D.tap, v.z, D.h); v.x = v.x * s[0] + s[2]; v.y = v.y * s[1] + s[3]; } return v; }
 function tapInv(D, v) { if (D.tap) { const s = tapAt(D.tap, v.z, D.h); v.x = (v.x - s[2]) / Math.max(1e-6, s[0]); v.y = (v.y - s[3]) / Math.max(1e-6, s[1]); } return v; }
 function tapGeo(g, D) { const a = g.attributes.position, v = V3(); for (let i = 0; i < a.count; i++) { tapV(D, v.fromBufferAttribute(a, i)); a.setXYZ(i, v.x, v.y, v.z); } a.needsUpdate = true; return g; }
+/* pareti sagomate: n.wall = { H, pts:[{p:[d, y], i?, o?, a?}] } è il profilo laterale disegnato dall'utente (d = quanto la parete
+   esce (+) o rientra (−) in mm, y = quota dal fondo, 0…H, con maniglie Bézier come nello schizzo). Vale per ogni tipo di corpo: dopo la
+   costruzione la geometria viene affettata in orizzontale (sliceZ) e ogni fetta si allarga o stringe di d(quota). Cilindri, coni, tubi,
+   sfere e tori si spostano in senso radiale (lo spessore del tubo resta quello); gli altri scalano in X e Y così che i lati estremi si
+   spostino proprio di d. H è l'altezza a cui è stato disegnato: se il corpo cambia altezza il profilo si stira. */
+const WALL_RADIAL = ['cylinder', 'cone', 'tube', 'sphere', 'torus'];
+const wallOk = W => W && W.H > 0 && Array.isArray(W.pts) && W.pts.length >= 2;
+function wallTable(W) {
+  const poly = rdp(skPoly(false, structuredClone(W.pts), false), 0.01), ts = [], ds = []; let tm = 0;   // curva semplificata entro 0,01 mm: meno fette
+  for (const [d, y] of poly) { tm = Math.min(1, Math.max(tm, y / W.H)); ts.push(tm); ds.push(d); }   // quota sempre crescente: niente pareti che tornano indietro
+  return { ts, ds };
+}
+function wallAt(T, t) {
+  const ts = T.ts, n = ts.length; if (t <= ts[0]) return T.ds[0]; if (t >= ts[n - 1]) return T.ds[n - 1];
+  let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (ts[m] <= t) a = m; else b = m; }
+  const u = ts[b] - ts[a] > 1e-12 ? (t - ts[a]) / (ts[b] - ts[a]) : 1; return T.ds[a] + (T.ds[b] - T.ds[a]) * u;
+}
+function wallXY(D, v, inv) {
+  const b = D.wb; if (!b) return v; const d = wallAt(D.wall, Math.min(1, Math.max(0, (v.z - b.z0) / (b.z1 - b.z0)))); if (!d) return v;
+  const x = v.x - b.cx, y = v.y - b.cy;
+  if (D.wrad) { const r = Math.hypot(x, y); if (r < 1e-9) return v; const f = inv ? Math.max(1e-6, r - d) / r : Math.max(0.02 * r, r + d) / r; v.x = b.cx + x * f; v.y = b.cy + y * f; }
+  else { const fx = Math.max(0.02, 1 + d / b.rx), fy = Math.max(0.02, 1 + d / b.ry); v.x = b.cx + (inv ? x / fx : x * fx); v.y = b.cy + (inv ? y / fy : y * fy); }
+  return v;
+}
+const wallV = (D, v) => D.wall ? wallXY(D, v, false) : v, wallInv = (D, v) => D.wall ? wallXY(D, v, true) : v;
+/* taglia i triangoli lungo i piani orizzontali z = L[k] (ordinati): i punti sui lati si calcolano sempre dal capo più basso del lato,
+   così due triangoli vicini ottengono gli stessi vertici e il solido resta chiuso */
+function sliceZ(g, L) {
+  const a = Float64Array.from((g.index ? g.toNonIndexed() : g).attributes.position.array), out = [];   // in doppia precisione: un vertice portato su una fetta deve starci esattamente
+  // i vertici quasi alla quota di una fetta vi vengono portati sopra: niente triangoli a scaglia né lati quasi doppi
+  for (let i = 2; i < a.length; i += 3) { const z = a[i]; let lo = 0, hi = L.length; while (lo < hi) { const m = (lo + hi) >> 1; if (L[m] < z) lo = m + 1; else hi = m; }
+    for (const k of [lo - 1, lo]) if (k >= 0 && k < L.length && Math.abs(L[k] - z) < 2e-3) a[i] = L[k]; }
+  const cut = (A, B, z) => { const [p, q] = A[2] < B[2] ? [A, B] : [B, A], t = (z - p[2]) / (q[2] - p[2]); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, z]; };
+  for (let i = 0; i < a.length; i += 9) {
+    const T = [[a[i], a[i + 1], a[i + 2]], [a[i + 3], a[i + 4], a[i + 5]], [a[i + 6], a[i + 7], a[i + 8]]];
+    const z0 = Math.min(T[0][2], T[1][2], T[2][2]), z1 = Math.max(T[0][2], T[1][2], T[2][2]);
+    let lo = 0, hi = L.length; while (lo < hi) { const m = (lo + hi) >> 1; if (L[m] <= z0) lo = m + 1; else hi = m; }
+    const B = [z0]; for (let k = lo; k < L.length && L[k] < z1; k++) B.push(L[k]);
+    if (B.length === 1) { for (let k = 0; k < 9; k++) out.push(a[i + k]); continue; }
+    B.push(z1);
+    for (let b = 0; b + 1 < B.length; b++) {
+      const zl = B[b], zh = B[b + 1], P = [];
+      for (let e = 0; e < 3; e++) {
+        const A = T[e], C = T[(e + 1) % 3];
+        if (A[2] >= zl && A[2] <= zh) P.push(A);
+        const cs = []; for (const z of [zl, zh]) if ((A[2] - z) * (C[2] - z) < 0) cs.push(z);
+        if (cs.length === 2 && C[2] < A[2]) cs.reverse();
+        cs.forEach(z => P.push(cut(A, C, z)));
+      }
+      for (let k = 1; k + 1 < P.length; k++) out.push(...P[0], ...P[k], ...P[k + 1]);
+    }
+  }
+  const r = new THREE.BufferGeometry(); r.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); return r;
+}
+function wallPrep(g, D) {   // misure del corpo prima della deformazione e quote delle fette
+  g.computeBoundingBox(); const bb = g.boundingBox;
+  D.wb = { z0: bb.min.z, z1: Math.max(bb.max.z, bb.min.z + 1e-3), cx: (bb.min.x + bb.max.x) / 2, cy: (bb.min.y + bb.max.y) / 2, rx: Math.max(0.01, (bb.max.x - bb.min.x) / 2), ry: Math.max(0.01, (bb.max.y - bb.min.y) / 2) };
+  // tra due punti della curva la deformazione è lineare in z: bastano le fette alle quote dei punti (distanti almeno 0,02 mm)
+  const { z0, z1 } = D.wb, gap = Math.max(0.02, (z1 - z0) / 1500), L = [];
+  D.wall.ts.forEach(t => { const z = z0 + (z1 - z0) * t; if (z - z0 > gap && z1 - z > gap && (!L.length || z - L[L.length - 1] > gap)) L.push(z); });
+  D.wl = L;
+}
+function wallGeo(g, D) { g = sliceZ(g, D.wl); const a = g.attributes.position, v = V3(); for (let i = 0; i < a.count; i++) { wallV(D, v.fromBufferAttribute(a, i)); a.setXYZ(i, v.x, v.y, v.z); } return g; }
+function wallPts(pts, D) {   // polilinea (spigolo) spezzata alle quote delle fette e deformata
+  const L = D.wl, out = [];
+  pts.forEach((v, j) => {
+    if (j) { const A = pts[j - 1], zl = Math.min(A.z, v.z), zh = Math.max(A.z, v.z), mid = L.filter(z => z > zl && z < zh); if (A.z > v.z) mid.reverse(); mid.forEach(z => out.push(A.clone().lerp(v, (z - A.z) / (v.z - A.z)))); }
+    out.push(v.clone());
+  });
+  return out.map(v => wallV(D, v));
+}
 function describeRaw(n) {
   const p = n.p;
   switch (n.type) {
@@ -190,13 +262,15 @@ function fromMF(m) {
   for (let i = 0; i < tv.length; i++) { const o = tv[i] * np; out[n++] = vp[o]; out[n++] = vp[o + 1]; out[n++] = vp[o + 2]; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out.slice(0, n), 3)); g.computeVertexNormals(); return g;
 }
-/* A ∪ B ∪ … meno (H1 ∪ H2 …); null se Manifold non c'è o un ingresso non è valido */
-function mfBool(adds, subs = []) {
+/* (A ∪ B ∪ …) ∩ (I1 ∪ …) ∩ … meno (H1 ∪ H2 …); null se Manifold non c'è o un ingresso non è valido */
+function mfBool(adds, subs = [], ints = []) {
   if (!MF) return null; const own = [];
   try {
-    const A = adds.map(g => toMF(g, own)); let r = A.length > 1 ? MF.Manifold.union(A) : A[0]; if (r !== A[0]) own.push(r);
+    const uni = gs => { const A = gs.map(g => toMF(g, own)); if (A.length === 1) return A[0]; const u = MF.Manifold.union(A); own.push(u); return u; };
+    let r = uni(adds);
+    for (const set of ints) { r = r.intersect(uni(set)); own.push(r); }
     if (subs.length) { const H = subs.map(g => toMF(g, own)), hu = H.length > 1 ? MF.Manifold.union(H) : H[0]; if (hu !== H[0]) own.push(hu); r = r.subtract(hu); own.push(r); }
-    if (A.length > 1 || subs.length) { r = r.setTolerance(0.01); own.push(r); }   // toglie i triangoli a scaglia lungo i tagli (spostamento < 0,01 mm)
+    if (adds.length > 1 || subs.length || ints.length) { r = r.setTolerance(0.01); own.push(r); }   // toglie i triangoli a scaglia lungo i tagli (spostamento < 0,01 mm)
     return fromMF(r);
   } catch (e) { console.warn('Manifold: ripiego su three-bvh-csg', e?.message || e); return null; }
   finally { own.forEach(m => { try { m.delete(); } catch { } }); }
@@ -366,6 +440,7 @@ function buildGeo(n, D) {
   else if (n.type === 'mesh') { const m = meshStore[n.mid]; g = m ? m.geo.clone().scale(p.sx, p.sy, p.sz) : new THREE.BoxGeometry(1, 1, 1); smooth = false; }
   else g = new THREE.BoxGeometry(10, 10, 10);
   if (D.tap) { tapGeo(g, D); if (!smooth) g.computeVertexNormals(); }
+  if (D.wall) { if (g.attributes.normal) g.deleteAttribute('normal'); wallPrep(g, D); g = wallGeo(g, D); smooth = true; }
   if (g.attributes.uv) g.deleteAttribute('uv');
   if (smooth) g = creasedNormals(g, 32); else if (!g.attributes.normal) g.computeVertexNormals();
   g.computeBoundingBox();
@@ -383,13 +458,14 @@ function edgeLines(n, D) {
     for (const k in D.corners) { const [r, z] = D.prof[D.corners[k]]; if (r < 0.01) continue; const pts = []; for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; pts.push(V3(r * Math.cos(a), r * Math.sin(a), z)); } E.push({ id: k, pts }); }
   }
   if (D.tap) E.forEach(e => e.pts.forEach(v => tapV(D, v)));
+  if (D.wall) E.forEach(e => e.pts = wallPts(e.pts, D));
   return E;
 }
 const gcache = new Map();
 const dropGeo = e => { e.g.dispose(); e.edges.dispose(); };
 function clearGeoCache() { gcache.forEach(dropGeo); gcache.clear(); }
 function geoOf(n) {
-  const k = JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap]);
+  const k = JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap, n.wall]);
   let e = gcache.get(k);
   if (e) { gcache.delete(k); gcache.set(k, e); return e; }   // in coda = usata di recente
   const D = describe(n), g = buildGeo(n, D); e = { g, D, E: edgeLines(n, D), edges: featureEdges(g, 28) }; gcache.set(k, e);
@@ -457,6 +533,7 @@ function faceInfo(n, fid) {
     const r = n.type === 'sphere' ? p.r : p.R + p.r;
     o = { c: V3(r, 0, 0), n: V3(1, 0, 0), a: 2 * r, b: n.type === 'sphere' ? 2 * r : 2 * p.r, t: r, og: g.clone().scale(1.004, 1.004, 1.004), edges: [], label: n.type === 'sphere' ? 'Superficie sferica' : 'Superficie del toro' };
   }
+  if (D.wall) { o.og = wallGeo(o.og, D); wallV(D, o.c); }
   o.fid = fid; o.label ||= faceLabel(n, o.n); return o;
 }
 /* adatta centro, normale, misure e sagoma evidenziata di una faccia alla deformazione */
@@ -480,7 +557,7 @@ function faceLabel(n, nl) {
 }
 function worldFace(n, fid) { const fi = faceInfo(n, fid); return { ...fi, wc: fi.c.clone().applyMatrix4(matOf(n)), wn: fi.n.clone().applyQuaternion(quatOf(n)).normalize() }; }
 function faceFromHit(n, hit) {
-  const { D } = geoOf(n); const m = meshById[n.id]; const lp = m.worldToLocal(hit.point.clone()); const ln = hit.face.normal.clone();
+  const { D } = geoOf(n); const m = meshById[n.id]; const lp = wallInv(D, m.worldToLocal(hit.point.clone())); const ln = hit.face.normal.clone();
   if (D.k === 'prof') {
     const inv = D.map ? D.map.clone().invert() : null; if (inv) { lp.applyMatrix4(inv); ln.applyMatrix4(inv); }
     tapInv(D, lp);
@@ -489,12 +566,12 @@ function faceFromHit(n, hit) {
     for (let i = 0; i < N; i++) { const P = D.pts[i], Q = D.pts[(i + 1) % N]; const ns = segNormal(P, Q);
       const dx = Q[0] - P[0], dy = Q[1] - P[1], L2 = dx * dx + dy * dy || 1; let t = ((lp.x - P[0]) * dx + (lp.y - P[1]) * dy) / L2; t = Math.max(0, Math.min(1, t));
       let d = Math.hypot(lp.x - P[0] - dx * t, lp.y - P[1] - dy * t); d -= (ns[0] * ln.x + ns[1] * ln.y) / l2 * 0.5; if (d < bd) { bd = d; best = i; } }
-    if (!D.tap && Math.abs(ln.z) > 0.9) return ln.z > 0 ? 'top' : 'bot';
+    if (!D.tap && !D.wall && Math.abs(ln.z) > 0.9) return ln.z > 0 ? 'top' : 'bot';
     return 's' + D.ch.of[best];
   }
   if (D.k === 'lathe') {
     const onCap = Math.abs(Math.abs(lp.z) - n.p.h / 2) < Math.max(0.3, n.p.h * 0.03);
-    if (Math.abs(ln.z) > 0.85 && (onCap || !D.tap)) return ln.z > 0 && faceIds(n).includes('top') ? 'top' : ln.z > 0 ? 'side' : 'bot';
+    if (Math.abs(ln.z) > 0.85 && (onCap || !(D.tap || D.wall))) return ln.z > 0 && faceIds(n).includes('top') ? 'top' : ln.z > 0 ? 'side' : 'bot';
     if (n.type === 'tube' && lp.x * ln.x + lp.y * ln.y < 0) return 'inner';
     return 'side';
   }
@@ -689,9 +766,11 @@ const arrowState = { c: V3(), n: V3() };
 /* ============ costruzione scena ============ */
 const matCache = {};
 function solidMat(color, lvl) { const k = color + lvl; return matCache[k] ||= new THREE.MeshStandardMaterial({ color, roughness: .62, metalness: .05, emissive: lvl ? 0x2f6bff : 0, emissiveIntensity: lvl === 2 ? .28 : lvl === 1 ? .12 : 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); }
+function isxMat(sel) { const k = 'isx' + sel; return matCache[k] ||= new THREE.MeshStandardMaterial({ color: 0x8b5cf6, transparent: true, opacity: sel ? .5 : .26, depthWrite: false, roughness: .5 }); }
 function holeMat(sel) { const k = 'hole' + sel; return matCache[k] ||= new THREE.MeshStandardMaterial({ color: 0xe5484d, transparent: true, opacity: sel ? .55 : .32, depthWrite: false, roughness: .5 }); }
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b1f24, transparent: true, opacity: .55 });
 const edgeMatHole = new THREE.LineBasicMaterial({ color: 0xb4232a, transparent: true, opacity: .7 });
+const edgeMatIsx = new THREE.LineBasicMaterial({ color: 0x6d3fd8, transparent: true, opacity: .75 });
 function selLevelOf(n) {
   if (isMulti()) { if (S.msel.includes(n.id)) return 2; return n.g && S.msel.some(id => node(id)?.g === n.g) ? 1 : 0; }
   const s = node(S.sel); if (!s) return 0;
@@ -704,9 +783,9 @@ function sync() {
   for (const n of S.nodes) {
     const lv = selLevelOf(n); if ((n.cut && !lv) || (S.tool === 'sketch' && n.id === SKD.edit)) continue;
     const { g, edges } = geoOf(n);
-    const m = new THREE.Mesh(g, n.hole ? holeMat(lv > 0) : solidMat(n.color || COLORS[0], lv));
-    m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = n.hole ? 2 : 0;
-    m.castShadow = !n.hole; m.add(new THREE.LineSegments(edges, n.hole ? edgeMatHole : edgeMat)); bodies.add(m); meshById[n.id] = m;
+    const ghost = n.hole || n.isx, m = new THREE.Mesh(g, n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv));
+    m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = ghost ? 2 : 0;
+    m.castShadow = !ghost; m.add(new THREE.LineSegments(edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat)); bodies.add(m); meshById[n.id] = m;
   }
   bodies.visible = !S.preview; updateGizmos();
 }
@@ -762,33 +841,40 @@ function mergeGeos(list) {
    un foro dentro un pezzo solo a quel pezzo. Le booleane di ogni parte restano in cache finché i suoi corpi
    (e i fori che la toccano) non cambiano: una modifica ricalcola solo la parte interessata. */
 let partCache = new Map();
-const shapeKey = n => JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap, n.pos, n.rot]);
+const shapeKey = n => JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap, n.wall, n.isx, n.pos, n.rot]);
+function csgEval() { const ev = CSG && new CSG.Evaluator(); if (ev) { ev.attributes = ['position', 'normal']; ev.useGroups = false; } return ev; }
+/* geometria di un pezzo: unione dei corpi normali, intersecata con ogni gruppo «isx» (corpi con lo stesso isx si uniscono prima),
+   meno i fori. Senza corpi normali il primo gruppo isx fa da base. */
+function partGeo(mem, hs, ev) {
+  const sets = new Map(); mem.filter(x => x.isx).forEach(x => { if (!sets.has(x.isx)) sets.set(x.isx, []); sets.get(x.isx).push(x); });
+  let base = mem.filter(x => !x.isx); const I = [...sets.values()]; if (!base.length) base = I.shift();
+  let geo = mfBool(base.map(bakedGeo), hs.map(bakedGeo), I.map(set => set.map(bakedGeo))), bad = !ev && !geo;
+  if (!geo && ev) try {
+    const brush = g => { const b = new CSG.Brush(g); b.updateMatrixWorld(); return b; };
+    const uni = list => { let r = brush(bakedGeo(list[0])); for (let i = 1; i < list.length; i++) r = ev.evaluate(r, brush(bakedGeo(list[i])), CSG.ADDITION); return r; };
+    let res = uni(base);
+    for (const set of I) res = ev.evaluate(res, uni(set), CSG.INTERSECTION);
+    for (const h of hs) res = ev.evaluate(res, brush(bakedGeo(h)), CSG.SUBTRACTION);
+    geo = res.geometry;
+  } catch (err) { console.warn(err); bad = true; }
+  if (!geo) geo = mergeGeos(base.map(bakedGeo));
+  return { geo, bad };
+}
 function computeParts() {
   const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole);
   if (!solids.length) return null;
   const groups = new Map(); solids.forEach(n => { const k = n.g || n.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); });
   const parts = []; let approx = false;
-  const ev = CSG && new CSG.Evaluator(); if (ev) { ev.attributes = ['position', 'normal']; ev.useGroups = false; }
-  const brush = g => { const b = new CSG.Brush(g); b.updateMatrixWorld(); return b; };
-  const used = new Map();
+  const ev = csgEval(), used = new Map();
   for (const [k, mem] of groups) {
     const pb = modelBox(false, mem);
     const hs = holes.filter(h => (h.g ? h.g === k : true) && boxOfNode(h).intersectsBox(pb));
     const key = (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
     let e = partCache.get(key);
-    if (!e) {
-      let geo = mfBool(mem.map(bakedGeo), hs.map(bakedGeo)), bad = !ev && !geo;
-      if (!geo && ev) try {
-        let res = brush(bakedGeo(mem[0]));
-        for (let i = 1; i < mem.length; i++) res = ev.evaluate(res, brush(bakedGeo(mem[i])), CSG.ADDITION);
-        for (const h of hs) res = ev.evaluate(res, brush(bakedGeo(h)), CSG.SUBTRACTION);
-        geo = res.geometry;
-      } catch (err) { console.warn(err); bad = true; }
-      if (!geo) geo = mergeGeos(mem.map(bakedGeo));
-      e = { geo, approx: bad, vol: volumeOf(geo) };
-    }
+    if (!e) { const { geo, bad } = partGeo(mem, hs, ev); e = { geo, approx: bad, vol: volumeOf(geo) }; }
     used.set(key, e); if (e.approx) approx = true;
-    parts.push({ key: k, geo: e.geo, vol: e.vol, color: mem[0].color || COLORS[0], name: mem.length > 1 ? 'Pezzo ' + mem[0].name : mem[0].name });
+    const m0 = mem.find(x => !x.isx) || mem[0];
+    parts.push({ key: k, geo: e.geo, vol: e.vol, color: m0.color || COLORS[0], name: mem.length > 1 ? 'Pezzo ' + m0.name : m0.name });
   }
   partCache = used;
   return { parts, approx };
@@ -866,7 +952,7 @@ function renderMultiPanel(el) {
   const ns = S.msel.map(node).filter(Boolean), ms = selMoveSet(), sz = boxSize(modelBox(true, ms)).map(r2), allHole = ns.every(x => x.hole), anyG = ns.some(x => x.g);
   const extra = ms.length - ns.length;
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${ns.length} oggetti selezionati</h3><div class="sub" style="margin:0">Ingombro ${sz.map(fmt).join(' × ')} mm${extra ? ` · si muovono anche ${extra} corpi dei loro pezzi` : ''}</div></div><button class="ib" data-act="desel" title="Deseleziona (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
-  <div class="list">${ns.map(x => `<div style="display:flex;align-items:center"><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Seleziona solo questo"><span class="dot" style="background:${x.hole ? 'var(--hole)' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.hole ? '<em>FORO</em>' : ''}</button><button class="kx" data-unsel="${esc(x.id)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
+  <div class="list">${ns.map(x => `<div style="display:flex;align-items:center"><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Seleziona solo questo"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}</button><button class="kx" data-unsel="${esc(x.id)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
   <h4>Sposta di (mm)</h4>
   <div class="grid3">${[0, 1, 2].map(i => `<div class="fld"><label>${'XYZ'[i]}</label><input type="number" inputmode="decimal" step="1" id="mv${i}" value="0"></div>`).join('')}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="m-move">Sposta</button></div>
@@ -876,6 +962,7 @@ function renderMultiPanel(el) {
   <div class="algrid">${[['X', 'Sinistra', 'Centro', 'Destra'], ['Y', 'Davanti', 'Centro', 'Dietro'], ['Z', 'Sotto', 'Centro', 'Sopra']].map(([a, ...t], ax) => `<span>${a}</span>${t.map((l, m) => `<button class="btn sm" data-al="${ax}${m}" title="Allinea ${AL_NAMES[ax][m]}">${ALICON(ax, m)}${l}</button>`).join('')}`).join('')}</div>
   <div class="row" style="margin-top:6px;align-items:center"><span style="font-size:12.5px;color:var(--mute)">Distribuisci</span>${[0, 1, 2].map(ax => `<button class="btn sm" data-dist="${ax}" title="Spazio uguale fra gli oggetti lungo ${'XYZ'[ax]} (servono 3 oggetti)" ${alignUnits().length > 2 ? '' : 'disabled'}>${'XYZ'[ax]}</button>`).join('')}</div>
   <label class="chk" style="margin-top:6px"><input type="checkbox" id="alLast" ${S.alignLast ? 'checked' : ''} style="accent-color:var(--acc)"> Rispetto all'ultimo selezionato («${esc(node(S.sel)?.name || '')}» resta fermo)</label>
+  ${selPieces().length > 1 ? `<h4>Booleane</h4>${boolHTML()}` : ''}
   <h4>Azioni</h4>
   <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG || ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="separate" title="Ogni pezzo composto torna in corpi indipendenti; un STL con più parti staccate diventa un corpo per parte">Separa</button>' : ''}${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}<button class="btn sm" data-act="m-hole">${allHole ? 'Rendi solidi' : 'Rendi fori'}</button></div>
   <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
@@ -885,12 +972,15 @@ const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill=
 function renderInspector() {
   const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
+  if (S.wallEdit && !(S.wallEdit === S.sel && !isMulti() && n)) S.wallEdit = null;
+  $('#tWall')?.classList.toggle('on', !!S.wallEdit);
+  if (S.wallEdit) { renderWallPanel(el, n); return; }
   if (isMulti()) { renderMultiPanel(el); return; }
   if (!n) {
     const sz = boxSize(modelBox()).map(r2);
     const groups = {}; S.nodes.forEach(x => { if (x.g) (groups[x.g] ||= []).push(x); }); const gIdx = Object.keys(groups);
     el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti</div>
-    <div class="list">${S.nodes.filter(x => !x.cut).map(x => `<button class="li" data-pick="${esc(x.id)}"><span class="dot" style="background:${x.hole ? 'var(--hole)' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : ''}</button>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>
+    <div class="list">${S.nodes.filter(x => !x.cut).map(x => `<button class="li" data-pick="${esc(x.id)}"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}</button>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>
     ${S.nodes.length ? `<h4>Adatta tutto il pezzo a queste misure (mm)</h4>
     <div class="grid3">${numF('X', 'fit.0', sz[0])}${numF('Y', 'fit.1', sz[1])}${numF('Z', 'fit.2', sz[2])}</div>
     <label class="chk"><input type="checkbox" id="fitLock" ${store.get('f3lock', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
@@ -917,7 +1007,7 @@ function renderInspector() {
     ctx = `<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
     ${allE.length ? `<h4>Tutti gli spigoli del corpo</h4>${edgeTools('Misura mm', allE.join(','))}` : ''}`;
   }
-  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(d.label)}${n.hole ? ' · foro' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
   ${levelChips(n)}${ctx}
   <h4>Dimensioni</h4><div class="grid3">${pKeys.map(k => numF(n.type === 'box' && k === 'r' ? 'Raccordo tutto' : PL[k] || k, 'p.' + k, n.p[k], k === 'n' || k === 'seg' ? 1 : k.startsWith('s') && n.type === 'mesh' ? 0.05 : 0.5)).join('')}</div>
   <h4>Posizione centro (mm)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'pos.' + i, n.pos[i])).join('')}</div>
@@ -925,9 +1015,10 @@ function renderInspector() {
   <h4>Rotazione (gradi)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'rot.' + i, n.rot[i], 15)).join('')}</div>
   <div class="fld" style="margin-top:10px"><label>Nome</label><input data-k="name" value="${esc(n.name)}" style="font-size:16px"></div>
   <label class="chk"><input type="checkbox" data-k="hole" ${n.hole ? 'checked' : ''}> Foro (viene sottratto dal pezzo)</label>
+  ${n.g || n.isx ? `<label class="chk"><input type="checkbox" data-k="isx" ${n.isx ? 'checked' : ''}> Interseca (del pezzo resta solo la parte dentro questo corpo)</label>` : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
   <h4>Dividi in due</h4>
   <div class="grid3"><div class="fld"><label>Taglio lungo</label><select id="sAx">${['auto', 'x', 'y', 'z'].map(a => `<option value="${a}" ${store.get('f3sax', 'auto') === a ? 'selected' : ''}>${a === 'auto' ? 'Lato lungo' : a.toUpperCase()}</option>`).join('')}</select></div>${numF('Dal centro mm', 'split.at', store.get('f3sat', 0))}${numF('Distanza mm', 'split.gap', store.get('f3sgap', 2))}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-act="split">Dividi</button></div>
@@ -995,6 +1086,7 @@ function scaleModel(f) {
       case 'mesh': p.sx *= lf[0]; p.sy *= lf[1]; p.sz *= lf[2]; break;
     }
     if (n.tap) for (const c of ['t', 'b']) if (n.tap[c]) { const t = n.tap[c]; n.tap[c] = [t[0], t[1], r2(t[2] * lf[0]), r2(t[3] * lf[1])]; }
+    if (n.wall) { const sr = Math.sqrt(lf[0] * lf[1]); n.wall.pts.forEach(q => { q.p[0] = r2(q.p[0] * sr); for (const h of ['i', 'o']) if (q[h]) q[h][0] = r2(q[h][0] * sr); }); }
   }
 }
 function mirrorCopy(n, axis) {
@@ -1039,12 +1131,57 @@ function deleteSel() {
   commit(() => { del.forEach(unjoin); S.nodes = S.nodes.filter(x => !del.includes(x)); clearSel(); });
   if (del.length > 1) toast(`${del.length} oggetti eliminati`);
 }
-function toggleHoleSel() { const ns = selIds().map(node).filter(Boolean); if (!ns.length) return; const v = !ns.every(x => x.hole); commit(() => ns.forEach(x => x.hole = v)); }
+function toggleHoleSel() { const ns = selIds().map(node).filter(Boolean); if (!ns.length) return; const v = !ns.every(x => x.hole); commit(() => ns.forEach(x => { x.hole = v; if (v) delete x.isx; })); }
 function joinSel() {   // unisce in un unico pezzo tutti i corpi scelti (solo su richiesta esplicita)
   const ms = selMoveSet(); if (ms.length < 2) return;
   commit(() => { const g = ms.find(x => x.g)?.g || 'p' + uid().slice(1); ms.forEach(x => x.g = g); });
   toast('Uniti in un pezzo: ora si muovono insieme');
 }
+/* booleane tra oggetti scelti (ogni pezzo conta come un oggetto). Il risultato resta modificabile:
+   Unisci = stesso pezzo; Taglia = gli altri diventano fori del pezzo principale; Interseca = gli altri diventano corpi «isx»
+   del pezzo, che tiene solo il volume in comune. Un pezzo-utensile che contiene già fori o intersezioni viene prima fuso in una mesh. */
+function selPieces() {
+  const by = new Map(); selIds().map(node).filter(Boolean).forEach(n => { const k = n.g || n.id; if (!by.has(k)) by.set(k, { key: k, ms: groupOf(n) }); });
+  return [...by.values()].map(u => { const m0 = u.ms.find(x => !x.hole && !x.isx) || u.ms[0]; return { ...u, name: u.ms.length > 1 ? 'Pezzo ' + m0.name : m0.name, solid: u.ms.some(x => !x.hole && !x.isx) }; });
+}
+function bakePiece(ms) {   // un pezzo con fori/intersezioni → un solo corpo mesh con la forma risultante
+  const hs = ms.filter(x => x.hole), mem = ms.filter(x => !x.hole);
+  const { geo } = partGeo(mem, hs, csgEval()); geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3());
+  const g = geo.clone().translate(-c.x, -c.y, -c.z); g.deleteAttribute('normal'); g.computeVertexNormals();
+  const mid = uid(); meshStore[mid] = { geo: g }; const m0 = mem.find(x => !x.isx) || ms[0];
+  const n = { id: uid(), name: (ms.length > 1 ? 'Pezzo ' : '') + m0.name, type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: false, color: m0.color || COLORS[0], mid };
+  if (ms.length === 1 && ms[0].g) n.g = ms[0].g;
+  S.nodes.splice(S.nodes.indexOf(ms[0]), 1, n); S.nodes = S.nodes.filter(x => !ms.includes(x)); return [n];
+}
+const BOOL = { union: 'Unisci', isect: 'Interseca', cut: 'Taglia' };
+function boolOp(kind, tk) {
+  const U = selPieces(); if (U.length < 2) { toast('Seleziona almeno due oggetti: Alt+clic su ciascuno o un riquadro'); return; }
+  const T = U.find(u => u.key === tk) || U[0], tools = U.filter(u => u !== T);
+  if (!T.solid) { toast('L\'oggetto principale deve essere un solido, non un foro'); return; }
+  const mixed = u => u.ms.some(x => x.hole || x.isx);
+  commit(() => {
+    let tms = T.ms; if (kind === 'union' && tms.some(x => x.isx)) tms = bakePiece(tms);
+    const g = tms.find(x => x.g)?.g || 'p' + uid().slice(1); tms.forEach(x => x.g = g);
+    for (const u of tools) {
+      const ms = kind !== 'union' && mixed(u) ? bakePiece(u.ms) : u.ms, ik = 'i' + uid().slice(1, 7);
+      ms.forEach(x => {
+        x.g = g;
+        if (kind === 'cut') { x.hole = true; delete x.isx; }
+        else if (kind === 'isect' && !x.hole) x.isx = ik;
+      });
+    }
+    clearSel(); S.sel = tms[0].id; S.level = 'part';   // resta selezionato il pezzo risultante
+  });
+  toast(kind === 'union' ? 'Uniti in un solo pezzo' : kind === 'cut' ? `«${T.name}» tagliato: gli altri oggetti ora sono fori del pezzo (rossi)` : `Intersezione: di «${T.name}» resta solo la parte in comune (gli altri sono in viola)`);
+}
+function boolHTML() {
+  const U = selPieces();
+  if (U.length < 2) return '<p class="hint" style="margin:0">Seleziona almeno due oggetti: Alt+clic su ciascuno, oppure Alt+trascina un riquadro (o lo strumento Riquadro).</p>';
+  const T = U[0], ic = k => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5">${k === 'union' ? '<path d="M9 6a6 6 0 0 1 3 .8A6 6 0 1 1 12 17.2 6 6 0 1 1 9 6z" fill="currentColor" fill-opacity=".35"/>' : k === 'isect' ? '<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><path d="M12 6.8a6 6 0 0 1 0 10.4 6 6 0 0 1 0-10.4z" fill="currentColor" fill-opacity=".55"/>' : '<path d="M9 6a6 6 0 0 1 3 .8 6 6 0 0 0 0 10.4A6 6 0 1 1 9 6z" fill="currentColor" fill-opacity=".35"/><circle cx="15" cy="12" r="6" stroke-dasharray="2 2"/>'}</svg>`;
+  return `<div class="fld"><label>Oggetto principale</label><select id="boolT">${U.map(u => `<option value="${esc(u.key)}" ${u === T ? 'selected' : ''} ${u.solid ? '' : 'disabled'}>${esc(u.name)}</option>`).join('')}</select></div>
+  <div class="bmenu">${Object.entries(BOOL).map(([k, l]) => `<button class="mi" data-bool="${k}">${ic(k)}<span><b>${l}</b><small>${k === 'union' ? 'Diventano un solo pezzo' : k === 'isect' ? 'Resta solo il volume in comune' : `Gli altri scavano l'oggetto principale`}</small></span></button>`).join('')}</div>`;
+}
+const boolTarget = () => $('#boolT')?.value;
 function unjoinSel() { const ns = selIds().map(node).filter(x => x?.g); if (!ns.length) return; commit(() => ns.forEach(unjoin)); toast('Separati dai loro pezzi'); }
 /* Separa: un pezzo composto torna in corpi indipendenti (ogni foro resta con i corpi che attraversa);
    un STL fatto di più parti staccate diventa un corpo per parte (i gusci interni restano col corpo che li contiene) */
@@ -1082,7 +1219,7 @@ function separateMesh(n) {   // → nuovi corpi, oppure null se è già un pezzo
 }
 function separatePart(ms) {
   const solids = ms.filter(x => !x.hole), holes = ms.filter(x => x.hole), out = [];
-  solids.forEach(x => delete x.g);
+  solids.forEach(x => { delete x.g; delete x.isx; });
   for (const h of holes) {
     const hb = boxOfNode(h), tg = solids.filter(x => boxOfNode(x).intersectsBox(hb));
     if (!tg.length) { h.g = 'p' + uid().slice(1); continue; }   // non toccava nulla: resta un foro che non buca altri pezzi
@@ -1247,6 +1384,22 @@ function fixImperfections() {
   toast(`Corrette ${c} imperfezioni${n ? ' in «' + n.name + '»' : ''}: contorni raddrizzati e messi in squadra`, 3500);
 }
 $('#tFix').onclick = fixImperfections;
+/* pulsante Booleane: menu a comparsa accanto alla barra */
+function openBoolPop() {
+  const pop = $('#boolPop'), b = $('#tBool');
+  if (!pop.hidden) { pop.hidden = true; b.classList.remove('on'); return; }
+  pop.innerHTML = '<h4>Booleane</h4>' + boolHTML(); pop.hidden = false; b.classList.add('on');
+  const vp = $('#vp').getBoundingClientRect(), r = b.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  if (narrow.matches) { pop.style.left = Math.max(6, Math.min(vp.width - pw - 6, r.left - vp.left)) + 'px'; pop.style.top = Math.max(6, r.top - vp.top - ph - 8) + 'px'; }
+  else { pop.style.left = (r.right - vp.left + 8) + 'px'; pop.style.top = Math.max(6, Math.min(vp.height - ph - 6, r.top - vp.top - 8)) + 'px'; }
+  pop.querySelector('.mi')?.focus();
+}
+function closeBoolPop() { $('#boolPop').hidden = true; $('#tBool').classList.remove('on'); }
+$('#tBool').onclick = openBoolPop;
+$('#boolPop').addEventListener('click', e => { const t = e.target.closest('[data-bool]'); if (!t) return; const tk = boolTarget(); closeBoolPop(); boolOp(t.dataset.bool, tk); });
+$('#boolPop').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeBoolPop(); $('#tBool').focus(); } });
+addEventListener('pointerdown', e => { if (!$('#boolPop').hidden && !e.target.closest('#boolPop,#tBool')) closeBoolPop(); }, true);
+$('#tWall').onclick = openWall;
 
 /* modalità con tocco sul secondo oggetto */
 function startMode(m) {
@@ -1259,6 +1412,7 @@ $('#mbCancel').onclick = endMode;
 
 $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
+  if (S.wallEdit && wallPanelChange(t)) return;
   if (t.id === 'sAx') { store.set('f3sax', t.value); return; }
   if (t.id === 'fitLock') { store.set('f3lock', t.checked); return; }
   if (t.id === 'alLast') { S.alignLast = t.checked; store.set('f3alr', t.checked); return; }
@@ -1279,7 +1433,8 @@ $('#insp').addEventListener('change', e => {
   const n = node(S.sel); if (!n || isMulti()) return;
   commit(() => {
     if (k === 'name') n.name = t.value.slice(0, 40) || n.name;
-    else if (k === 'hole') n.hole = t.checked;
+    else if (k === 'hole') { n.hole = t.checked; if (n.hole) delete n.isx; }
+    else if (k === 'isx') { if (t.checked) { n.isx = 'i' + n.id.slice(-6); n.hole = false; } else delete n.isx; }
     else { const [a, sub] = k.split('.'); let v = parseFloat(t.value); if (!isFinite(v)) return;
       if (a === 'p') { if (v <= 0 && !(sub === 'r2' || (n.type === 'box' && sub === 'r'))) v = 0.2; if (sub === 'n') v = Math.max(3, Math.round(v)); n.p[sub] = v; if (n.type === 'tube') n.p.ri = Math.min(n.p.ri, n.p.ro - 0.2); if (n.type === 'prism' && sub === 'n') { delete n.mods; S.face = null; S.edges = []; } }
       else if (a === 'pos' || a === 'rot') { const d = v - n[a][+sub]; if (a === 'pos' && n.g) groupOf(n).forEach(x => x.pos[+sub] = r2(x.pos[+sub] + d)); else n[a][+sub] = v; } }
@@ -1288,6 +1443,7 @@ $('#insp').addEventListener('change', e => {
 $('#insp').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) { if (narrow.matches && e.target.closest('h3')) $('#insp').classList.toggle('min'); return; }
   if (S.tool === 'sketch') { sketchPanelClick(t); return; }
+  if (S.wallEdit) { wallPanelClick(t); return; }
   if (t.dataset.pick) { clearSel(); S.sel = t.dataset.pick; changed(); return; }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
   if (isMulti()) {
@@ -1299,6 +1455,7 @@ $('#insp').addEventListener('click', e => {
     else if (t.dataset.al) alignSel(+t.dataset.al[0], +t.dataset.al[1]);
     else if (t.dataset.dist) distributeSel(+t.dataset.dist);
     else if (a === 'separate') separateSel();
+    else if (t.dataset.bool) boolOp(t.dataset.bool, boolTarget());
     else if (a === 'm-join') joinSel(); else if (a === 'm-unjoin') unjoinSel(); else if (a === 'm-hole') toggleHoleSel();
     else if (a === 'bed') layOnBed(); else if (a === 'dup') duplicateSel(); else if (a === 'fix') fixImperfections(); else if (a === 'del') deleteSel();
     return;
@@ -1342,6 +1499,7 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'mate') { const fa = S.face && S.face !== 'sides' ? S.face : bottomFace(n); startMode({ kind: 'mate', id: n.id, fid: fa }); if (S.face !== fa) { S.face = fa; S.level = 'face'; S.edges = []; changed(); } }
   else if (a === 'join') startMode({ kind: 'join', id: n.id });
   else if (a === 'editsk') { S.skEditReq = n.id; setTool('sketch'); }
+  else if (a === 'wall') openWall();
   else if (a === 'unjoin') commit(() => { unjoin(n); S.level = 'body'; });
   else if (a === 'separate') separateSel();
   else if (a === 'dup') duplicateSel();
@@ -2298,7 +2456,7 @@ const ACTIONS = [
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
     ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
-    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind]]],
+    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
   ['App', [['desk', 'Scrivania dei progetti', () => openDesk()], ['keys', 'Tasti rapidi', () => openKeys()], ['help', 'Guida', () => $('#bHelp').click()]]]
@@ -2386,6 +2544,8 @@ addEventListener('keydown', e => {
     if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.cal || SKD.trace)) { SKD.pick = false; SKD.sel = -1; SKD.cal = null; SKD.trace = false; skChanged(); return; }
     if (k === 'escape' && SKD.pts.length && !SKD.closed && !SKD.edit) { skPush(); skNewLoop(); skChanged(); clearGroup(skHover); labels.sk = null; return; }   // chiude il tratto in corso
   }
+  if (S.wallEdit && (k === 'delete' || k === 'backspace')) { e.preventDefault(); const n = node(S.wallEdit); if (n && WED.sel >= 0) wallDelPt(n); return; }
+  if (S.wallEdit && k === 'escape') { if (WED.sel >= 0) { WED.sel = -1; renderInspector(); } else closeWall(); return; }
   if (k === 'escape') { endMode(); setTool('select'); clearSel(); changed(); return; }
   if (!act) return;
   e.preventDefault(); ACT[act].run();
@@ -2594,6 +2754,167 @@ $('#mDesk').addEventListener('click', async e => {
 });
 $('#bDesk').onclick = openDesk;
 
+/* ============ Modifica pareti: editor del profilo laterale ============
+   Nel pannello si vede il corpo di fianco (asse a sinistra, parete originale tratteggiata); la curva blu è la nuova parete.
+   Clic = nuovo punto, trascina = sposta, doppio clic = morbido ↔ angolo, clic destro / Canc = togli. Il modello si aggiorna dal vivo. */
+S.wallEdit = null;
+const WED = { sel: -1, kind: store.get('f3wk', 'a'), amp: store.get('f3wamp', 2), waves: store.get('f3wn', 3), view: null, drag: null };
+const WPRESETS = [['flat', 'Dritta'], ['wave', 'Onda'], ['zig', 'Zig-zag'], ['barrel', 'Botte'], ['hour', 'Clessidra'], ['flare', 'Svasata']];
+function wallBase(n) {
+  const e = geoOf(n); if (e.D.wb) return e.D.wb; const bb = e.g.boundingBox;
+  return { z0: bb.min.z, z1: bb.max.z, cx: (bb.min.x + bb.max.x) / 2, cy: (bb.min.y + bb.max.y) / 2, rx: Math.max(0.01, (bb.max.x - bb.min.x) / 2), ry: Math.max(0.01, (bb.max.y - bb.min.y) / 2) };
+}
+function wallPtsOf(n) {   // punti del profilo all'altezza attuale del corpo (se è cambiata, il profilo si stira)
+  const b = wallBase(n), H = r4(b.z1 - b.z0);
+  if (!wallOk(n.wall)) return [{ p: [0, 0] }, { p: [0, r2(H)] }];
+  const W = n.wall; if (Math.abs(W.H - H) > 1e-4) { const f = H / W.H; W.pts.forEach(q => { q.p[1] = r2(q.p[1] * f); for (const h of ['i', 'o']) if (q[h]) q[h][1] = r2(q[h][1] * f); }); W.H = H; }
+  return W.pts;
+}
+function wallEnsure(n) { if (!wallOk(n.wall)) { const b = wallBase(n); n.wall = { H: r4(b.z1 - b.z0), pts: wallPtsOf(n) }; } return n.wall.pts; }
+function wallPreset(k, H, A, N) {
+  const P = (d, y, a) => ({ p: [r2(d), r2(y)], ...(a ? { a: 1 } : {}) }), out = [];
+  N = Math.max(1, Math.min(40, Math.round(N)));
+  if (k === 'wave') for (let j = 0; j <= 4 * N; j++) out.push(P(A * Math.round(Math.sin(Math.PI * j / 2)), H * j / (4 * N), 1));
+  else if (k === 'zig') for (let j = 0; j <= 2 * N; j++) out.push(P(j % 2 ? A : 0, H * j / (2 * N)));
+  else if (k === 'barrel' || k === 'hour') out.push(P(0, 0), P(k === 'barrel' ? A : -A, H / 2, 1), P(0, H));
+  else if (k === 'flare') out.push(P(0, 0), P(A * 0.2, H * 0.55, 1), P(A, H));
+  else out.push(P(0, 0), P(0, H));
+  return out;
+}
+function openWall() {
+  const n = node(S.sel); if (!n || isMulti()) { toast('Seleziona un oggetto (uno solo) per sagomarne le pareti'); return; }
+  if (S.wallEdit === n.id) { closeWall(); return; }
+  if (S.tool === 'sketch') setTool('select');
+  S.wallEdit = n.id; WED.sel = -1; S.face = null; S.edges = []; S.level = 'body'; changed();
+}
+function closeWall() { S.wallEdit = null; WED.drag = null; changed(); }
+function renderWallPanel(el, n) {
+  const b = wallBase(n), H = b.z1 - b.z0, P = wallPtsOf(n), q = P[WED.sel], end = WED.sel === 0 || WED.sel === P.length - 1;
+  const f = (lab, id, v, step = 0.5, dis = false) => `<div class="fld"><label>${lab}</label><input type="number" inputmode="decimal" step="${step}" id="${id}" value="${r2(v)}" ${dis ? 'disabled' : ''}></div>`;
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>Modifica pareti</h3><div class="sub" style="margin:0">${esc(n.name)} · vista di fianco · altezza ${fmt(H)} mm</div></div><button class="btn sm pri" data-wall="done">Fine</button></div>
+  <canvas id="wcv" class="wcv"></canvas>
+  <div class="row" style="margin-top:6px;align-items:center"><div class="seg"><button data-wk="a" class="${WED.kind === 'a' ? 'on' : ''}" title="I nuovi punti fanno una curva morbida">Punto morbido</button><button data-wk="c" class="${WED.kind === 'c' ? 'on' : ''}" title="I nuovi punti fanno uno spigolo">Punto ad angolo</button></div></div>
+  ${q ? `<div class="card"><b>Punto ${WED.sel + 1} di ${P.length}${end ? (WED.sel ? ' · in cima' : ' · alla base') : ''}</b><div class="grid2" style="margin-top:6px">${f('Scostamento mm', 'wD', q.p[0], 0.1).replace('<label>', '<label title="Positivo = la parete esce, negativo = rientra">')}${f('Quota dal fondo mm', 'wY', q.p[1], 0.5, end)}</div>
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-wall="tog">${q.a || q.i || q.o ? 'Rendi ad angolo' : 'Rendi morbido'}</button>${end ? '' : '<button class="btn sm red" data-wall="delpt">Togli punto</button>'}</div></div>` : ''}
+  <h4>Forme pronte</h4>
+  <div class="grid2">${f('Ampiezza mm', 'wAmp', WED.amp, 0.5)}${f('Numero di onde / denti', 'wN', WED.waves, 1)}</div>
+  <div class="row" style="margin-top:6px">${WPRESETS.map(([k, l]) => `<button class="btn sm" data-wp="${k}">${l}</button>`).join('')}</div>
+  <div class="row" style="margin-top:6px"><button class="btn sm" data-wall="flip" title="Le parti in fuori vanno in dentro e viceversa">Inverti dentro/fuori</button><button class="btn sm" data-wall="updown" title="Scambia il basso con l'alto">Capovolgi</button>${n.wall ? '<button class="btn sm red" data-wall="clear">Pareti dritte</button>' : ''}</div>
+  <p class="hint">Clic sul disegno per aggiungere un punto, trascinalo per dare la forma (si aggiorna subito il modello). Doppio clic: morbido ↔ angolo; clic destro o Canc: toglie il punto. Le maniglie del punto scelto piegano la curva (Alt = indipendenti). ${WALL_RADIAL.includes(n.type) ? 'Il profilo sposta la superficie in modo radiale' + (n.type === 'tube' ? ': il tubo mantiene il suo spessore.' : '.') : 'Il profilo allarga o stringe tutte le pareti: i lati in X seguono esattamente la curva, quelli in Y in proporzione.'}</p>`;
+  const cv = $('#wcv'); wallCanvas(cv); drawWall();
+}
+function wallCanvas(cv) {
+  const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const hit = (P, H2, [x, y]) => {
+    const V = WED.view; if (!V) return null; const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+    if (WED.sel >= 0 && H2[WED.sel]) for (const h of ['i', 'o']) { const q = H2[WED.sel]; if (q[h] && d2([x, y], V.to(q.p[0] + q[h][0], q.p[1] + q[h][1])) < 81) return { k: 'h', h, i: WED.sel }; }
+    let best = null, bd = 121; P.forEach((q, i) => { const dd = d2([x, y], V.to(q.p[0], q.p[1])); if (dd < bd) { bd = dd; best = { k: 'p', i }; } }); return best;
+  };
+  const auto = P => { const Q = structuredClone(P); skAuto(Q, false); return Q; };
+  cv.addEventListener('pointerdown', e => {
+    const n = node(S.wallEdit); if (!n || !WED.view || e.button === 2) return; e.preventDefault(); cv.focus();
+    const P0 = wallPtsOf(n), h = hit(P0, auto(P0), pt(e)), [d, y] = WED.view.from(...pt(e)), H = r4(wallBase(n).z1 - wallBase(n).z0);
+    if (!h && !(y > 0.002 * H && y < 0.998 * H)) return;
+    pushUndo(); const P = wallEnsure(n);
+    if (h?.k === 'h') { const q = P[h.i], Q = auto(P)[h.i]; if (q.a) { delete q.a; if (Q.i) q.i = Q.i; if (Q.o) q.o = Q.o; } WED.drag = h; }
+    else if (h) { WED.sel = h.i; WED.drag = h; }
+    else {
+      let i = P.findIndex(q => q.p[1] > y); if (i < 1) i = P.length - 1;
+      P.splice(i, 0, { p: [r2(d), r2(y)], ...(WED.kind === 'a' ? { a: 1 } : {}) }); WED.sel = i; WED.drag = { k: 'p', i };
+    }
+    cv.setPointerCapture(e.pointerId); wallLive();
+  });
+  cv.addEventListener('pointermove', e => {
+    const n = node(S.wallEdit); if (!n || !WED.view) return;
+    if (!WED.drag) { const P = wallPtsOf(n); cv.style.cursor = hit(P, auto(P), pt(e)) ? 'grab' : 'crosshair'; return; }
+    const P = n.wall.pts, D = WED.drag, q = P[D.i], [x, y] = WED.view.from(...pt(e)), H = n.wall.H, R = WED.view.R;
+    if (D.k === 'p') {
+      const last = D.i === P.length - 1, yy = D.i === 0 ? 0 : last ? H : Math.min(P[D.i + 1].p[1] - 0.002 * H, Math.max(P[D.i - 1].p[1] + 0.002 * H, y));
+      const st = e.shiftKey ? 0.5 : 0.05, xx = Math.max(-0.95 * R, Math.round(x / st) * st);
+      q.p = [r2(xx), r2(yy)];
+    } else {
+      const v = [r2(x - q.p[0]), r2(y - q.p[1])]; q[D.h] = v; const o = D.h === 'i' ? 'o' : 'i';
+      if (!e.altKey && q[o]) { const L = Math.hypot(...q[o]), l = Math.hypot(...v) || 1; q[o] = [r2(-v[0] / l * L), r2(-v[1] / l * L)]; }
+    }
+    wallLive();
+  });
+  const up = () => { if (!WED.drag) return; WED.drag = null; changed(); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('dblclick', e => { const n = node(S.wallEdit); if (!n) return; const P0 = wallPtsOf(n), h = hit(P0, auto(P0), pt(e)); if (h?.k === 'p') { WED.sel = h.i; wallToggle(n); } });
+  cv.addEventListener('contextmenu', e => { e.preventDefault(); const n = node(S.wallEdit); if (!n) return; const P0 = wallPtsOf(n), h = hit(P0, auto(P0), pt(e)); if (h?.k === 'p') { WED.sel = h.i; wallDelPt(n); } });
+}
+let wallRaf = 0;
+function wallLive() { drawWall(); if (wallRaf) return; wallRaf = requestAnimationFrame(() => { wallRaf = 0; sync(); scheduleCSG(); }); }
+function wallToggle(n) { commit(() => { const q = wallEnsure(n)[WED.sel]; if (!q) return; if (q.a || q.i || q.o) { delete q.a; delete q.i; delete q.o; } else q.a = 1; }); }
+function wallDelPt(n) { const P = wallPtsOf(n); if (WED.sel <= 0 || WED.sel >= P.length - 1) { toast('Il primo e l\'ultimo punto restano: puoi solo spostarli'); return; } commit(() => { wallEnsure(n).splice(WED.sel, 1); WED.sel = -1; }); }
+function drawWall() {
+  const cv = $('#wcv'), n = node(S.wallEdit); if (!cv || !n) return;
+  const css = getComputedStyle(document.documentElement), C = k => css.getPropertyValue(k).trim();
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth || 272, Hc = cv.clientHeight || 300;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(Hc * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hc * dpr); }
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, Hc);
+  const b = wallBase(n), H = b.z1 - b.z0, R = b.rx, P = structuredClone(wallPtsOf(n)), poly = skPoly(false, P, false);
+  const ds = poly.map(q => q[0]), dmin = Math.min(0, ...ds), dmax = Math.max(0, ...ds), m = 18, pad = Math.max(2, H * 0.1, (dmax - dmin) * 0.3);
+  const s = Math.min((Hc - 2 * m) / H, (W - 2 * m) / (dmax - dmin + 2 * pad));
+  const xr = R + dmax + pad, full = 2 * xr <= W / s; const xl = full ? -W / s / 2 : xr - W / s;
+  const to = (x, y) => [(x - xl) * s, Hc - m - y * s], from = (px, py) => [px / s + xl, (Hc - m - py) / s];
+  WED.view = { to, from, R };
+  // griglia
+  const st = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200].find(v => v * s >= 16) || 500;
+  ctx.lineWidth = 1; ctx.strokeStyle = C('--line'); ctx.beginPath();
+  for (let x = Math.ceil(xl / st) * st; x < xl + W / s; x += st) { const X = Math.round(to(x, 0)[0]) + .5; ctx.moveTo(X, 0); ctx.lineTo(X, Hc); }
+  for (let y = Math.ceil(-m / s / st) * st; y < (Hc - m) / s; y += st) { const Y = Math.round(to(0, y)[1]) + .5; ctx.moveTo(0, Y); ctx.lineTo(W, Y); }
+  ctx.globalAlpha = .55; ctx.stroke(); ctx.globalAlpha = 1;
+  // sagoma del corpo (piena) e parete originale
+  const acc = C('--acc') || '#2f6bff', right = poly.map(([d, y]) => to(R + d, y)), left = poly.map(([d, y]) => to(-(R + d), y)).reverse();
+  ctx.beginPath(); [...right, ...left].forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+  ctx.fillStyle = acc; ctx.globalAlpha = .16; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.setLineDash([4, 4]); ctx.strokeStyle = C('--mute'); ctx.beginPath();
+  for (const x of [R, -R]) { const A = to(x, 0), B = to(x, H); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); }
+  const F0 = to(xl, 0), F1 = to(xl + W / s, 0); ctx.moveTo(F0[0], F0[1]); ctx.lineTo(F1[0], F1[1]); ctx.stroke();
+  if (xl < 0) { ctx.setLineDash([8, 3, 2, 3]); ctx.beginPath(); const A = to(0, -m / s), B = to(0, H + m / s); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke(); }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = acc; ctx.lineWidth = 1; ctx.globalAlpha = .5; ctx.beginPath(); left.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.lineWidth = 2.5; ctx.beginPath(); right.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+  // maniglie del punto scelto
+  const q = P[WED.sel];
+  if (q) { ctx.lineWidth = 1; ctx.strokeStyle = C('--mute'); for (const h of ['i', 'o']) if (q[h]) { const A = to(R + q.p[0], q.p[1]), B = to(R + q.p[0] + q[h][0], q.p[1] + q[h][1]); ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.stroke(); ctx.beginPath(); ctx.arc(B[0], B[1], 4, 0, 7); ctx.fillStyle = C('--panel'); ctx.fill(); ctx.stroke(); } }
+  // punti: tondi = morbidi, quadrati = ad angolo
+  P.forEach((p, i) => {
+    const [x, y] = to(R + p.p[0], p.p[1]), on = i === WED.sel, r = on ? 6 : 5; ctx.beginPath();
+    if (p.a || p.i || p.o) ctx.arc(x, y, r, 0, 7); else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+    ctx.fillStyle = on ? acc : C('--panel'); ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = acc; ctx.stroke();
+  });
+  // quote
+  ctx.fillStyle = C('--mute'); ctx.font = '11px Inter,system-ui,sans-serif';
+  ctx.fillText('0', 4, to(0, 0)[1] - 3); ctx.fillText(fmt(H) + ' mm', 4, to(0, H)[1] - 3);
+  WED.view.to = (d, y) => to(R + d, y); WED.view.from = (px, py) => { const [x, y] = from(px, py); return [x - R, y]; };
+}
+function wallPanelClick(t) {
+  const n = node(S.wallEdit); if (!n) return;
+  const w = t.dataset.wall;
+  if (w === 'done') { closeWall(); return; }
+  if (t.dataset.wk) { WED.kind = t.dataset.wk; store.set('f3wk', WED.kind); renderInspector(); return; }
+  if (t.dataset.wp) { const b = wallBase(n), H = r4(b.z1 - b.z0); commit(() => { if (t.dataset.wp === 'flat') delete n.wall; else n.wall = { H, pts: wallPreset(t.dataset.wp, H, WED.amp, WED.waves) }; WED.sel = -1; }); return; }
+  if (w === 'tog') wallToggle(n);
+  else if (w === 'delpt') wallDelPt(n);
+  else if (w === 'clear') commit(() => { delete n.wall; WED.sel = -1; });
+  else if (w === 'flip') commit(() => wallEnsure(n).forEach(q => { q.p[0] = r2(-q.p[0]); for (const h of ['i', 'o']) if (q[h]) q[h][0] = r2(-q[h][0]); }));
+  else if (w === 'updown') commit(() => { const P = wallEnsure(n), H = n.wall.H; n.wall.pts = P.reverse().map(q => { const o = { p: [q.p[0], r2(H - q.p[1])] }; if (q.a) o.a = 1; if (q.o) o.i = [q.o[0], -q.o[1]]; if (q.i) o.o = [q.i[0], -q.i[1]]; return o; }); if (WED.sel >= 0) WED.sel = P.length - 1 - WED.sel; });
+}
+function wallPanelChange(t) {
+  const n = node(S.wallEdit); if (!n) return false; const v = parseFloat(t.value);
+  if (t.id === 'wAmp') { WED.amp = isFinite(v) ? v : 2; store.set('f3wamp', WED.amp); return true; }
+  if (t.id === 'wN') { WED.waves = Math.max(1, Math.round(v) || 3); store.set('f3wn', WED.waves); return true; }
+  if ((t.id === 'wD' || t.id === 'wY') && isFinite(v)) {
+    commit(() => { const P = wallEnsure(n), q = P[WED.sel]; if (!q) return; const H = n.wall.H;
+      if (t.id === 'wD') q.p[0] = r2(Math.max(-0.95 * wallBase(n).rx, v));
+      else if (WED.sel > 0 && WED.sel < P.length - 1) q.p[1] = r2(Math.min(P[WED.sel + 1].p[1] - 0.002 * H, Math.max(P[WED.sel - 1].p[1] + 0.002 * H, v))); });
+    return true;
+  }
+  return false;
+}
+
 /* ============ validazione modello ============ */
 const EDGE_ID = /^([vtb]\d{1,3}|top|bot|to|ti|bo|bi)$/;
 function sanitize(list) {
@@ -2613,6 +2934,12 @@ function sanitize(list) {
       hole: !!r.hole, color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : COLORS[0] };
     if (typeof r.g === 'string' && /^[\w-]{1,24}$/.test(r.g)) n.g = r.g;
     if (r.cut && n.hole) n.cut = true;
+    if (typeof r.isx === 'string' && /^[\w-]{1,24}$/.test(r.isx) && !n.hole) n.isx = r.isx;
+    const W = r.wall; if (W && W.H > 0 && W.H < 5000 && Array.isArray(W.pts) && W.pts.length >= 2 && W.pts.length <= 120) {
+      const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
+      const pts = W.pts.map(q => { const o = { p: pair(q?.p) }; if (q?.a) o.a = 1; for (const h of ['i', 'o']) { const v = pair(q?.[h]); if (v && (v[0] || v[1])) o[h] = v; } return o; });
+      if (pts.every(q => q.p)) n.wall = { H: r2(+W.H), pts };
+    }
     if (r.mods && typeof r.mods === 'object') { const m = {}; for (const k of Object.keys(r.mods).slice(0, 300)) { const v = r.mods[k]; if (EDGE_ID.test(k) && v && (v.k === 'f' || v.k === 'c') && Number(v.r) > 0) m[k] = { k: v.k, r: r2(Math.min(500, Number(v.r))) }; } if (Object.keys(m).length) n.mods = m; }
     if (r.type === 'extrude') { let pts = (Array.isArray(r.pts) ? r.pts : []).filter(q => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])).slice(0, 400).map(q => [r2(+q[0]), r2(+q[1])]); if (pts.length < 3) continue; if (polyArea(pts) < 0) { pts = pts.reverse(); delete n.mods; } n.pts = pts;
       const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
@@ -2651,6 +2978,8 @@ Ogni corpo: {"id","name","type","p":{parametri},"pos":[x,y,z],"rot":[rx,ry,rz],"
   extrude {h} + "pts":[[x,y],...] contorno poligonale chiuso ANTIORARIO, RELATIVO a pos, estruso lungo Z di h, centrato in z
   mesh {sx,sy,sz} = STL importato: NON crearne di nuovi, puoi solo scalarlo/spostarlo/ruotarlo o rimuoverlo.
 - "g": corpi con lo stesso g formano un unico pezzo che si sposta insieme (l'utente lo chiama "pezzo"). Mantienilo nei corpi che lo hanno.
+- "isx": "chiave" (facoltativo, solo in un pezzo con g) = corpo di INTERSEZIONE: del pezzo resta solo il volume che sta dentro questo corpo (corpi con la stessa chiave isx si uniscono prima). Mantienilo com'è.
+- "wall": true = l'utente ha sagomato a mano le pareti laterali del corpo (profilo disegnato): il campo viene conservato da solo, non toccarlo.
 - "cut": true = taglio nascosto creato dal comando Dividi (un hole dentro un pezzo che toglie l'altra metà): mantienilo così com'è.
 - "mods": raccordi/smussi dei singoli spigoli: {"<idSpigolo>":{"k":"f" (raccordo) | "c" (smusso),"r":mm}}.
   Per box, prism, extrude, wedge il corpo è un profilo poligonale con vertici 0..N-1, estruso:
@@ -2693,7 +3022,7 @@ $('#aiform').addEventListener('submit', async e => {
   if (aiCtl) { aiCtl.abort(); return; }
   const q = $('#aiq').value.trim(); if (!q || !sample) return;
   const b = modelBox();
-  const model = S.nodes.map(n => { const o = { ...n }; delete o.mid; delete o.sk; return o; });
+  const model = S.nodes.map(n => { const o = { ...n }; delete o.mid; delete o.sk; if (o.wall) o.wall = true; return o; });
   const hist = S.ai.slice(-4).map(h => `- Utente: ${h.q}\n  Tu: ${h.a}`).join('\n');
   const input = `${PROMPT}
 
@@ -2712,7 +3041,7 @@ RICHIESTA DELL'UTENTE: ${q}`;
     const msg = String(res?.message || '').slice(0, 600);
     if (res && Array.isArray(res.nodes)) {
       const ns = sanitize(res.nodes);
-      ns.forEach(x => { const o = node(x.id); if (o?.sk && x.type === 'extrude' && JSON.stringify(o.pts) === JSON.stringify(x.pts)) x.sk = o.sk; });
+      ns.forEach(x => { const o = node(x.id); if (o?.sk && x.type === 'extrude' && JSON.stringify(o.pts) === JSON.stringify(x.pts)) x.sk = o.sk; if (o?.wall && x.type === o.type) x.wall = o.wall; });
       if (!ns.length && S.nodes.length) throw { code: 'empty_model' };
       pushUndo();
       const keep = ns.find(n => n.id === S.sel), mk = S.msel.filter(id => ns.some(n => n.id === id)); S.nodes = ns; if (mk.length > 1) setMulti(mk); else if (!keep) clearSel(); else { if (S.face && S.face !== 'sides' && !faceIds(keep).includes(S.face)) S.face = null; const E = geoOf(keep).E.map(x => x.id); S.edges = S.edges.filter(x => E.includes(x)); if (!S.edges.length && S.level === 'edge') S.level = 'body'; }

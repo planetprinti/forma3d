@@ -20,6 +20,8 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 - `hole: true` = sottrae materiale. Senza `g` toglie da ogni parte che attraversa, con `g` solo dal proprio pezzo.
 - `g` = id pezzo: corpi con lo stesso `g` sono uniti e si muovono insieme. **I corpi devono restare separati salvo richiesta esplicita** (Aggiungi al pezzo).
 - `cut: true` = taglio nascosto creato da Dividi.
+- `isx: "<chiave>"` (solido in un pezzo) = corpo di intersezione: il pezzo è (unione dei corpi normali) ∩ (unione dei corpi con la stessa chiave) ∩ … − fori. Disegnato in viola trasparente. `partGeo(mem, hs, ev)` calcola un pezzo (Manifold `mfBool(adds, subs, ints)`, ripiego three-bvh-csg).
+- `wall = { H, pts:[{p:[d, y], i?, o?, a?}] }` = pareti sagomate: profilo laterale (d = scostamento mm, y = quota 0…H, maniglie come lo schizzo). Vale per ogni tipo; il profilo si stira se l'altezza cambia.
 - `tap` (box, prism, extrude, tube) = deformazione a tronco: `{ t:[sx,sy,dx,dy], b:[sx,sy,dx,dy] }` scala e sposta il tappo superiore/inferiore rispetto al profilo, lineare in mezzo. Applicata da `tapGeo` dopo la costruzione (anche dopo le booleane dei raccordi), a spigoli (`edgeLines`) e facce (`tapFace`); `faceFromHit` usa `tapInv`. È nella chiave di `geoOf`/`shapeKey`.
 - `mods` = raccordi/smussi per spigolo: `{ "<id>": { k: "f"|"c", r } }`.
   Profili (box, prism, extrude, wedge): `v<i>` spigolo lungo l'estrusione al vertice i, `t<i>`/`b<i>` segmento i→i+1 sul tappo superiore/inferiore.
@@ -56,6 +58,9 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 - Raccordi dei tappi in `buildProf`: il raccordo si propaga attraverso gli angoli verticali raccordati (catena tangente), lati vicini con lo stesso raccordo formano un solo utensile (giunzione a 45° negli angoli vivi), sugli angoli convessi raccordati il raggio è limitato a quello dell'angolo.
 - Normali: `creasedNormals(g, gradi)` (pesate per area, niente effetto piramide sulle facce piane); `featureEdges` ignora i triangoli a scaglia (< 2 µm).
 - Booleane: `computeParts` tiene in `partCache` il risultato CSG di ogni parte (chiave = forma e posizione dei corpi e dei fori che la toccano), così si ricalcola solo la parte modificata.
+
+- Booleane (pulsante `#tBool` → menu `#boolPop`, anche nel pannello multiplo): `selPieces()` (ogni pezzo conta uno), `boolOp(kind, chiave principale)`: union = stesso `g`; cut = gli altri diventano `hole` col `g` del principale; isect = gli altri diventano `isx`. Un utensile che ha già fori/isx viene fuso in una mesh con `bakePiece`.
+- Pareti sagomate: `describe` mette `D.wall` = `wallTable(n.wall)` (curva tassellata con `skPoly` + `rdp`, quota sempre crescente) e `D.wrad` (radiale per cilindro, cono, tubo, sfera, toro; altrimenti scala X/Y così che i lati estremi si spostino di d). In `buildGeo`, dopo `tapGeo`: `wallPrep` (ingombro `D.wb` prima della deformazione, quote delle fette `D.wl` = punti della curva) → `wallGeo` = `sliceZ` (taglia i triangoli sui piani z, in doppia precisione, vertici vicini portati sulla fetta: resta chiuso) + `wallV`. Anche `edgeLines` (`wallPts`), `faceInfo` e `faceFromHit` (`wallInv`). Editor nell'ispettore: `S.wallEdit`, `WED`, `renderWallPanel`, `wallCanvas`/`drawWall` (canvas 2D, aggiornamento dal vivo con `wallLive`), `wallPreset`, `wallPanelClick/Change`.
 
 ## Verifica
 

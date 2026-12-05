@@ -24,6 +24,8 @@ Poi apri http://localhost:5173
 - Selezione: clic = corpo, Ctrl+clic = faccia, spigoli evidenziati al passaggio del mouse
 - Selezione multipla: Alt+clic aggiunge o toglie un oggetto, Alt+trascina (o lo strumento Riquadro) seleziona gli oggetti che il riquadro tocca, Ctrl+A tutto; gli oggetti scelti si spostano, colorano, duplicano, eliminano o uniscono insieme
 - Allinea (sinistra/centro/destra in X, Y, Z) rispetto alla selezione o all'ultimo oggetto scelto, Distribuisci con spazio uguale
+- Booleane dalla barra a sinistra: Unisci, Interseca, Taglia (con scelta dell'oggetto principale; il risultato resta modificabile)
+- Modifica pareti: profilo laterale disegnato a mano (punti, curve di Bézier, forme pronte onda/zig-zag/botte/clessidra/svasata) applicabile a ogni oggetto
 - Separa: un pezzo composto torna in corpi indipendenti, un STL con più parti staccate diventa un corpo per parte
 - Tema scuro all'avvio; faccia selezionata evidenziata in giallo
 - Deforma faccia: cambia le misure (e la posizione) solo della faccia scelta, l'opposta resta uguale (cilindro → tronco di cono, parallelepipedo → tronco di piramide)
