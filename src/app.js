@@ -743,10 +743,13 @@ const pivot = new THREE.Object3D(); scene.add(pivot); let pivRel = [];
 let tcSnap = null, tcWasDragging = false;
 tc.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
-  if (e.value) { tcSnap = snapshot(); tcWasDragging = true; }
-  else if (tcSnap) { pushUndo(tcSnap); tcSnap = null; changed(); }
+  if (e.value) { tcSnap = snapshot(); tcWasDragging = true; if (S.tool === 'scale') { const ms = scaleSet(); scaleOrig = { ms: ms.map(x => [x, JSON.stringify(x)]), o: scaleOrigin(ms), p0: ptrXY.slice() }; } }
+  else if (tcSnap) { scaleOrig = null; pivot.scale.set(1, 1, 1); pushUndo(tcSnap); tcSnap = null; changed(); }
 });
+let scaleOrig = null, ptrXY = [0, 0];
+addEventListener('pointermove', e => { ptrXY = [e.clientX, e.clientY]; }, true);
 tc.addEventListener('objectChange', () => {
+  if (S.tool === 'scale') { if (scaleOrig) scaleLive(); return; }
   pivot.updateMatrixWorld();
   for (const r of pivRel) { const n = node(r.id); if (!n) continue; setFromMatrix(n, pivot.matrixWorld.clone().multiply(r.rel)); const m = meshById[n.id]; if (m) { m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); } }
   renderStats(); renderInspectorSoft();
@@ -811,6 +814,7 @@ function updateGizmos() {
   if (!m || S.preview) return;
   m.updateMatrixWorld();
   if (isMulti()) {
+    if (S.tool === 'scale') { scaleGizmo(); return; }
     if (S.tool === 'move' || S.tool === 'rotate') {
       const ms = selMoveSet(); pivot.position.copy(modelBox(true, ms).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
       const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
@@ -821,6 +825,7 @@ function updateGizmos() {
   for (const id of S.edges) { const t = edgeTube(n, id, edgeSelMat, 1); if (t) { t.renderOrder = 998; edgeOverlay.add(t); } }
   if (S.face) { const fi = faceInfo(n, S.face); faceOverlay = new THREE.Mesh(fi.og, faceMat); faceOverlay.renderOrder = 5; m.add(faceOverlay);
     if (S.tool === 'select' && (canPush(n, S.face) || deformOn())) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
+  if (S.tool === 'scale') scaleGizmo();
   if (S.tool === 'move' || S.tool === 'rotate') {
     const ms = groupOf(n); const b = modelBox(true, ms); pivot.position.copy(b.getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
     const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
@@ -953,6 +958,7 @@ function renderMultiPanel(el) {
   const extra = ms.length - ns.length;
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${ns.length} oggetti selezionati</h3><div class="sub" style="margin:0">Ingombro ${sz.map(fmt).join(' × ')} mm${extra ? ` · si muovono anche ${extra} corpi dei loro pezzi` : ''}</div></div><button class="ib" data-act="desel" title="Deseleziona (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
   <div class="list">${ns.map(x => `<div style="display:flex;align-items:center"><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Seleziona solo questo"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}</button><button class="kx" data-unsel="${esc(x.id)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
+  ${S.tool === 'scale' ? scaleCard() : ''}
   <h4>Sposta di (mm)</h4>
   <div class="grid3">${[0, 1, 2].map(i => `<div class="fld"><label>${'XYZ'[i]}</label><input type="number" inputmode="decimal" step="1" id="mv${i}" value="0"></div>`).join('')}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="m-move">Sposta</button></div>
@@ -1008,7 +1014,7 @@ function renderInspector() {
     ${allE.length ? `<h4>Tutti gli spigoli del corpo</h4>${edgeTools('Misura mm', allE.join(','))}` : ''}`;
   }
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
-  ${levelChips(n)}${ctx}
+  ${levelChips(n)}${S.tool === 'scale' ? scaleCard() : ''}${ctx}
   <h4>Dimensioni</h4><div class="grid3">${pKeys.map(k => numF(n.type === 'box' && k === 'r' ? 'Raccordo tutto' : PL[k] || k, 'p.' + k, n.p[k], k === 'n' || k === 'seg' ? 1 : k.startsWith('s') && n.type === 'mesh' ? 0.05 : 0.5)).join('')}</div>
   <h4>Posizione centro (mm)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'pos.' + i, n.pos[i])).join('')}</div>
   <div class="row" style="align-items:flex-end;margin-top:6px"><div class="fld" style="width:110px"><label>Passo frecce mm</label><input type="number" inputmode="decimal" step="0.1" min="0.01" data-k="step" value="${S.step}"></div><p class="hint" style="flex:1;margin:0 0 4px">${esc(keyLabel(KEYS.map['n-l']?.[0]))} ${esc(keyLabel(KEYS.map['n-r']?.[0]))} ${esc(keyLabel(KEYS.map['n-u']?.[0]))} ${esc(keyLabel(KEYS.map['n-d']?.[0]))} spostano in X/Y secondo la vista, ${esc(keyLabel(KEYS.map['n-zu']?.[0]))}/${esc(keyLabel(KEYS.map['n-zd']?.[0]))} in Z.</p></div>
@@ -1065,9 +1071,36 @@ function addBody(type, extra = {}) {
 function dropNodes(list) { const sol = list.filter(x => !x.hole); const b = modelBox(true, sol.length ? sol : list); if (b.isEmpty()) return; list.forEach(n => n.pos[2] = r2(n.pos[2] - b.min.z)); }
 const dropAll = () => dropNodes(S.nodes);
 function centerAll() { const b = modelBox(); if (b.isEmpty()) return; const cx = (b.min.x + b.max.x) / 2, cy = (b.min.y + b.max.y) / 2; S.nodes.forEach(n => { n.pos[0] = r2(n.pos[0] - cx); n.pos[1] = r2(n.pos[1] - cy); }); }
-function scaleModel(f) {
-  const b = modelBox(); const o = [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z];
-  for (const n of S.nodes) {
+/* ============ Ridimensiona: gizmo a cubetti + misure nel pannello. Scala il pezzo (o la selezione) attorno al centro della base ============ */
+S.scaleLock = store.get('f3slock', true);
+const scaleSet = () => isMulti() ? selMoveSet() : groupOf(node(S.sel));
+function scaleBox(ms) { const sol = ms.filter(x => !x.hole && !x.isx); return modelBox(true, sol.length ? sol : ms); }
+function scaleOrigin(ms) { const b = scaleBox(ms); return [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z]; }
+function scaleGizmo() { const ms = scaleSet(); if (!ms.length) return; pivot.position.copy(scaleBox(ms).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld(); tc.setMode('scale'); tc.attach(pivot); }
+function scaleLive() {   // durante il trascinamento: riparte dalle misure iniziali e aggiorna solo le mesh coinvolte
+  let f = [pivot.scale.x, pivot.scale.y, pivot.scale.z].map(v => Math.min(20, Math.max(0.05, Math.abs(v))));
+  if (tc.axis === 'XYZ') { const d = (ptrXY[0] - scaleOrig.p0[0]) - (ptrXY[1] - scaleOrig.p0[1]); f = Array(3).fill(Math.min(20, Math.max(0.05, 2 ** (d / 160)))); }   // cubetto centrale: verso destra/su ingrandisce, ogni 160 px raddoppia
+  if (S.scaleLock) { let k = 0; for (let i = 1; i < 3; i++) if (Math.abs(f[i] - 1) > Math.abs(f[k] - 1)) k = i; f = [f[k], f[k], f[k]]; }
+  const ms = scaleOrig.ms.map(([n, js]) => { for (const key of Object.keys(n)) delete n[key]; Object.assign(n, JSON.parse(js)); return n; });
+  scaleNodes(ms, f, scaleOrig.o);
+  for (const n of ms) { const m = meshById[n.id]; if (!m) continue; const e = geoOf(n); m.geometry = e.g; if (m.children[0]) m.children[0].geometry = e.edges; m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); }
+  const sz = boxSize(scaleBox(ms)); [0, 1, 2].forEach(i => { const inp = $('#rs' + i); if (inp) inp.value = r2(sz[i]); }); const pp = $('#rsP'); if (pp) pp.value = r2(f[0] * 100);
+  renderStats(); invalidate();
+}
+function resizeSel(f) { const ms = scaleSet(); if (!ms.length || f.some(v => !(v > 0))) return; const o = scaleOrigin(ms); commit(() => scaleNodes(ms, f, o)); }
+function scaleCard() {
+  const ms = scaleSet(); if (!ms.length) return '';
+  const sz = boxSize(scaleBox(ms)).map(r2), what = isMulti() ? 'la selezione' : ms.length > 1 ? 'il pezzo' : 'l\'oggetto';
+  return `<div class="card"><b>Ridimensiona ${what}</b>
+  <div class="grid3" style="margin-top:6px">${[0, 1, 2].map(i => `<div class="fld"><label>${'XYZ'[i]} mm</label><input type="number" inputmode="decimal" step="0.5" min="0.1" id="rs${i}" value="${sz[i]}"></div>`).join('')}</div>
+  <div class="row" style="margin-top:6px;align-items:flex-end"><div class="fld" style="width:84px"><label>Scala %</label><input type="number" inputmode="decimal" step="5" min="1" id="rsP" value="100"></div><button class="btn sm pri" data-rs="go">Applica</button><button class="btn sm" data-rs="50">½</button><button class="btn sm" data-rs="200">×2</button></div>
+  <label class="chk"><input type="checkbox" id="rsLock" ${S.scaleLock ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
+  <p class="hint">Trascina i cubetti del gizmo (quello al centro scala tutto insieme) oppure scrivi le misure. La base resta appoggiata dov'è; i raccordi mantengono il loro raggio.</p></div>`;
+}
+function scaleModel(f) { const b = modelBox(); scaleNodes(S.nodes, f, [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z]); }
+/* scala dei corpi della lista attorno al punto o (fattori f in X, Y, Z del mondo): cambia le misure, non deforma la mesh */
+function scaleNodes(list, f, o) {
+  for (const n of list) {
     n.pos = n.pos.map((v, i) => r2(o[i] + (v - o[i]) * f[i]));
     const R = new THREE.Matrix4().makeRotationFromQuaternion(quatOf(n));
     const lf = [0, 1, 2].map(i => { const v = V3(0, 0, 0).setComponent(i, 1).applyMatrix4(R); const a = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)]; return f[a.indexOf(Math.max(...a))]; });
@@ -1413,6 +1446,9 @@ $('#mbCancel').onclick = endMode;
 $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
   if (S.wallEdit && wallPanelChange(t)) return;
+  if (t.id === 'rsLock') { S.scaleLock = t.checked; store.set('f3slock', t.checked); return; }
+  if (/^rs[012]$/.test(t.id)) { const i = +t.id[2], v = parseFloat(t.value), cur = boxSize(scaleBox(scaleSet())); if (!(v > 0) || !(cur[i] > 0)) return; const k = v / cur[i]; resizeSel(S.scaleLock ? [k, k, k] : cur.map((_, j) => j === i ? k : 1)); return; }
+  if (t.id === 'rsP') return;
   if (t.id === 'sAx') { store.set('f3sax', t.value); return; }
   if (t.id === 'fitLock') { store.set('f3lock', t.checked); return; }
   if (t.id === 'alLast') { S.alignLast = t.checked; store.set('f3alr', t.checked); return; }
@@ -1444,6 +1480,7 @@ $('#insp').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) { if (narrow.matches && e.target.closest('h3')) $('#insp').classList.toggle('min'); return; }
   if (S.tool === 'sketch') { sketchPanelClick(t); return; }
   if (S.wallEdit) { wallPanelClick(t); return; }
+  if (t.dataset.rs) { const p = t.dataset.rs === 'go' ? parseFloat($('#rsP')?.value) : +t.dataset.rs; if (p > 0 && p !== 100) resizeSel([p / 100, p / 100, p / 100]); return; }
   if (t.dataset.pick) { clearSel(); S.sel = t.dataset.pick; changed(); return; }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
   if (isMulti()) {
@@ -1523,18 +1560,19 @@ function setLevel(n, lv) {
 function setTool(t) {
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
-  if (t === 'area' && S.tool !== 'area') S.areaBack = ['move', 'rotate'].includes(S.tool) ? S.tool : 'select';
+  if (t === 'area' && S.tool !== 'area') S.areaBack = ['move', 'rotate', 'scale'].includes(S.tool) ? S.tool : 'select';
   S.tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t === 'sketch') startSketch();
   if (t === 'measure') toast('Tocca due punti per misurare la distanza');
   if (t === 'area') toast('Trascina un riquadro: si selezionano gli oggetti che tocca (Maiusc = aggiungi)');
   if (t === 'move' || t === 'rotate') toast('Le parti unite in un pezzo si muovono insieme');
-  updateGizmos();
+  if (t === 'scale') toast(S.sel ? 'Trascina i cubetti del gizmo o scrivi le misure nel pannello' : 'Seleziona l\'oggetto da ridimensionare');
+  updateGizmos(); renderInspector();
 }
 $('#tools').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.filt) { S.filt = b.dataset.filt; document.querySelectorAll('[data-filt]').forEach(x => x.classList.toggle('on', x === b)); if (S.tool !== 'select' && S.tool !== 'move' && S.tool !== 'rotate') setTool('select'); return; }
+  if (b.dataset.filt) { S.filt = b.dataset.filt; document.querySelectorAll('[data-filt]').forEach(x => x.classList.toggle('on', x === b)); if (!['select', 'move', 'rotate', 'scale'].includes(S.tool)) setTool('select'); return; }
   if (b.dataset.tool) setTool(b.dataset.tool === S.tool && b.dataset.tool !== 'select' ? 'select' : b.dataset.tool);
   if (b.dataset.add) { if (S.tool !== 'select') setTool('select'); addBody(b.dataset.add); }
 });
@@ -2184,7 +2222,7 @@ function sketchPanelClick(t) {
     SKD.cal = null; refChanged(true); toast(`Scala calibrata: la foto è larga ${fmt(R.w)} mm`);
   }
 }
-$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } });
+$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } if (e.key === 'Enter' && e.target.id === 'rsP') { e.preventDefault(); $('#insp [data-rs="go"]')?.click(); } });
 $('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref && S.tool === 'sketch') { S.ref.op = e.target.value / 100; drawSketch(); } });
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -2232,7 +2270,7 @@ let down = null, drag = null, marq = null;
 canvas.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY }; tcWasDragging = false;
   if (S.tool === 'sketch' && e.isPrimary && skPointerDown(e)) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); return; }
-  if (e.isPrimary && e.button === 0 && !S.preview && !S.mode && !tc.axis && (S.tool === 'area' || (e.altKey && ['select', 'move', 'rotate'].includes(S.tool)))) {
+  if (e.isPrimary && e.button === 0 && !S.preview && !S.mode && !tc.axis && (S.tool === 'area' || (e.altKey && ['select', 'move', 'rotate', 'scale'].includes(S.tool)))) {
     marq = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, on: false, mouse: e.pointerType === 'mouse' };
     orbit.enabled = false; canvas.setPointerCapture(e.pointerId); clearHover(); return;
   }
@@ -2263,7 +2301,7 @@ canvas.addEventListener('pointermove', e => {
     const el = $('#marq'); if (marq.on) Object.assign(el.style, { display: 'block', left: Math.min(marq.x0, marq.x1) + 'px', top: Math.min(marq.y0, marq.y1) + 'px', width: Math.abs(marq.x1 - marq.x0) + 'px', height: Math.abs(marq.y1 - marq.y0) + 'px' });
     return;
   }
-  if (!drag && e.pointerType === 'mouse' && !e.buttons && !S.preview && !S.mode && ['select', 'move', 'rotate'].includes(S.tool) && S.filt !== 'face') {
+  if (!drag && e.pointerType === 'mouse' && !e.buttons && !S.preview && !S.mode && ['select', 'move', 'rotate', 'scale'].includes(S.tool) && S.filt !== 'face') {
     if (!hoverRAF) hoverRAF = requestAnimationFrame(() => {
       hoverRAF = 0; setRay(e); const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
       const pe = pickEdge(e, h); const ok = pe && pe.d < (S.filt === 'edge' ? 20 : 9);
@@ -2450,7 +2488,7 @@ function keyName(e) {
 }
 const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
 const ACTIONS = [
-  ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
+  ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['scale', 'Ridimensiona (gizmo)', () => setTool(S.tool === 'scale' ? 'select' : 'scale')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
     ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()]]],
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
