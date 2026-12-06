@@ -38,6 +38,7 @@ button{cursor:pointer}
  <symbol id="i-wedge" viewBox="0 0 24 24"><path d="M4 19h16L4 6zM4 6l5-3v13M20 19l-11-3"/></symbol>
  <symbol id="i-sketch" viewBox="0 0 24 24"><path d="M4 18l4-11 7 3 5 8z"/><circle cx="4" cy="18" r="1.3"/><circle cx="8" cy="7" r="1.3"/><circle cx="15" cy="10" r="1.3"/><circle cx="20" cy="18" r="1.3"/></symbol>
  <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2"/></symbol>
+ <symbol id="i-struct" viewBox="0 0 24 24"><path d="M4 8l8-4.5L20 8v8l-8 4.5L4 16z" stroke-dasharray="2.2 1.8"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5V9M12 15v5.5"/></symbol>
  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
@@ -88,7 +89,7 @@ button{cursor:pointer}
   <div class="sp"></div>
   <button class="ib" id="bUndo" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
   <button class="ib" id="bRedo" title="Ripeti (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
-  <button class="ib" id="bPrev" title="Anteprima risultato di stampa"><svg class="ic"><use href="#i-eye"/></svg><span class="hide-s">Anteprima</span></button>
+  <button class="ib" id="bStruct" title="Struttura: mostra i corpi così come sono costruiti, con fori, tagli e intersezioni (Maiusc+S)"><svg class="ic"><use href="#i-struct"/></svg><span class="hide-s">Struttura</span></button>
   <button class="ib" id="bTheme" title="Tema"><svg class="ic"><use href="#i-auto"/></svg></button>
   <button class="ib" id="bHelp" title="Guida"><svg class="ic"><use href="#i-help"/></svg></button>
   <button class="ib" id="bMenu" title="File ed esportazione"><svg class="ic"><use href="#i-menu"/></svg></button>
@@ -283,6 +284,7 @@ button{cursor:pointer}
  <label class="mi" style="cursor:pointer">Importa progetto<small>.json → nuovo progetto</small><input type="file" id="fOpen" accept=".json,application/json" hidden></label>
  <label class="mi" style="cursor:pointer">Importa modello STL<small>.stl</small><input type="file" id="fImp" accept=".stl" hidden></label>
  <button class="mi" id="fEx">Apri il pezzo d'esempio<small>nuovo progetto</small></button>
+ <button class="mi" id="bPrev">Anteprima di stampa<small>sbalzi da sostenere · tasto P</small></button>
  <button class="mi" id="fKeys">Tasti rapidi…<small>preset e passo frecce</small></button>
  <h4 style="font-size:12px;color:var(--mute);margin:14px 0 6px">Piatto di stampa (mm)</h4>
  <div class="grid3"><div class="fld"><label>X</label><input id="bedX" type="number" value="220"></div><div class="fld"><label>Y</label><input id="bedY" type="number" value="220"></div><div class="fld"><label>Z</label><input id="bedZ" type="number" value="250"></div></div>
@@ -357,7 +359,7 @@ button{cursor:pointer}
   <li><b>Rotellina</b>: con uno spigolo selezionato, gira la rotellina del mouse sopra lo spigolo per aumentare o ridurre il raccordo/smusso. Tasto <b>C</b> passa da raccordo a smusso.</li>
   <li><b>Sposta su</b>: seleziona una faccia, premi «Sposta su…» e tocca la faccia dell'altro oggetto: il primo si appoggia centrato sopra. Con «aggiungi al pezzo» i due diventano un unico pezzo che si muove insieme.</li>
   <li><b>Trascina la freccia blu</b> per allungare o accorciare il pezzo da quella faccia (push/pull), oppure scrivi il valore nell'ispettore.</li>
-  <li><b>Foro</b>: attiva «Foro» su un corpo e verrà sottratto dal pezzo. Usa <b>Anteprima</b> per vedere il risultato di stampa.</li>
+  <li><b>Foro</b>: attiva «Foro» su un corpo e verrà sottratto dal pezzo. Il risultato si vede subito sul pezzo; il pulsante <b>Struttura</b> mostra i corpi originali con fori e tagli in trasparenza, per selezionarli e modificarli.</li>
   <li><b>AI</b>: seleziona una faccia e scrivi, ad esempio, «portala a 5 mm di larghezza, 4 di lunghezza e spessore 3». L'AI adatta tutto il pezzo, fori compresi. Puoi anche chiedere oggetti nuovi: «crea un supporto per telefono».</li>
   <li><b>Esporta</b> da ☰: ottieni uno .zip con l'STL pronto per lo slicer.</li>
  </ul>
@@ -433,7 +435,7 @@ const meshStore = {};
 const S = {
   nodes: [], sel: null, face: null, edges: [], level: 'body', tool: 'select', filt: 'auto', preview: false, mode: null,
   bed: store.get('f3bed', { x: 220, y: 220, z: 250 }), snap: store.get('f3snap', 1), dens: store.get('f3dens', 1.24),
-  undo: [], redo: [], ai: [], measure: [], msel: [], fsel: [], xray: store.get('f3xray', false)
+  undo: [], redo: [], ai: [], measure: [], msel: [], fsel: [], xray: store.get('f3xray', false), struct: store.get('f3struct', false)
 };
 const snapshot = () => JSON.stringify({ n: S.nodes, name: $('#pname').value });
 function pushUndo(snap) { S.undo.push(snap ?? snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
@@ -664,7 +666,7 @@ function mfBool(adds, subs = [], ints = []) {
   } catch (e) { console.warn('Manifold: ripiego su three-bvh-csg', e?.message || e); return null; }
   finally { own.forEach(m => { try { m.delete(); } catch { } }); }
 }
-import('manifold-3d').then(m => m.default()).then(w => { w.setup(); MF = w; partCache = new Map(); if (bvhGeoUsed) { clearGeoCache(); bvhGeoUsed = false; sync(); } scheduleCSG(); })
+import('manifold-3d').then(m => m.default()).then(w => { w.setup(); MF = w; partCache = new Map(); if (bvhGeoUsed) { clearGeoCache(); bvhGeoUsed = false; } sync(); scheduleCSG(); })
   .catch(e => console.warn('Manifold non disponibile, uso three-bvh-csg', e?.message || e));
 function buildProf(n, D) {
   const mods = (n.type === 'box' && n.p.r > 0) ? {} : (n.mods || {}); const N = D.pts.length, h = D.h, ch = D.ch;
@@ -1155,8 +1157,8 @@ const pivot = new THREE.Object3D(); scene.add(pivot); let pivRel = [];
 let tcSnap = null, tcWasDragging = false;
 tc.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
-  if (e.value) { tcSnap = snapshot(); tcWasDragging = true; if (S.tool === 'scale') { const ms = scaleSet(); scaleOrig = { ms: ms.map(x => [x, JSON.stringify(x)]), o: scaleOrigin(ms), p0: ptrXY.slice() }; } }
-  else if (tcSnap) { scaleOrig = null; pivot.scale.set(1, 1, 1); pushUndo(tcSnap); tcSnap = null; changed(); }
+  if (e.value) { tcSnap = snapshot(); tcWasDragging = true; if (S.tool === 'scale') { const ms = scaleSet(); scaleOrig = { ms: ms.map(x => [x, JSON.stringify(x)]), o: scaleOrigin(ms), p0: ptrXY.slice() }; rawify(ms.map(x => x.id)); } else rawify(pivRel.map(r => r.id)); }
+  else if (tcSnap) { scaleOrig = null; liveIds = null; pivot.scale.set(1, 1, 1); pushUndo(tcSnap); tcSnap = null; changed(); }
 });
 let scaleOrig = null, ptrXY = [0, 0];
 addEventListener('pointermove', e => { ptrXY = [e.clientX, e.clientY]; }, true);
@@ -1193,16 +1195,62 @@ function selLevelOf(n) {
   if (s.g && n.g === s.g) return S.level === 'part' ? 2 : 1;
   return 0;
 }
-function sync() {
-  bodies.clear(); for (const k in meshById) delete meshById[k];
-  for (const n of S.nodes) {
-    const lv = selLevelOf(n); if ((n.cut && !lv) || (S.tool === 'sketch' && n.id === SKD.edit)) continue;
-    const { g, edges } = geoOf(n);
-    const ghost = n.hole || n.isx, m = new THREE.Mesh(g, n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv));
-    m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = ghost ? 2 : 0;
-    m.castShadow = !ghost && !S.xray; m.add(new THREE.LineSegments(edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat)); bodies.add(m); meshById[n.id] = m;
+/* Vista normale: i pezzi con fori, tagli o intersezioni si vedono già calcolati (resGroup); i loro corpi restano come
+   «proxy» invisibili ma cliccabili (facce, spigoli, frecce). «Struttura» (S.struct) mostra i corpi grezzi con fori e tagli. */
+const resGroup = new THREE.Group(); scene.add(resGroup);
+const proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+let liveIds = null;   // durante un trascinamento i pezzi coinvolti si mostrano grezzi (il risultato arriva al rilascio)
+function bodyMat(n, lv) { return n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv); }
+function bodyEdges(n) { return new THREE.LineSegments(geoOf(n).edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat); }
+function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'proxy' per i corpi che rappresentano
+  const plan = new Map(); if (S.struct || S.preview || !(MF || CSG)) return plan;
+  const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole), ev = csgEval();
+  const groups = new Map(); solids.forEach(n => { const k = n.g || n.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); });
+  for (const [k, mem] of groups) {
+    const hs = partHoles(k, mem, holes); if (!hs.length && !mem.some(x => x.isx)) continue;
+    if (liveIds && (mem.some(x => liveIds.has(x.id)) || hs.some(x => liveIds.has(x.id)))) continue;
+    const e = partEntry(mem, hs, ev); if (!e || e.approx) continue;
+    e.disp ||= (() => { const g = creasedNormals(e.geo, 30); return { g, edges: featureEdges(g, 30) }; })();
+    const lv = Math.max(...mem.map(selLevelOf)), m0 = mem.find(x => !x.isx) || mem[0];
+    const m = new THREE.Mesh(e.disp.g, solidMat(m0.color || COLORS[0], lv)); m.castShadow = !S.xray; m.add(new THREE.LineSegments(e.disp.edges, edgeMat));
+    m.userData.ids = [...mem, ...hs].map(x => x.id); resGroup.add(m);
+    mem.forEach(x => plan.set(x.id, 'proxy')); hs.forEach(x => plan.set(x.id, 'proxy'));
   }
-  bodies.visible = !S.preview; updateGizmos();
+  return plan;
+}
+function sync() {
+  bodies.clear(); resGroup.clear(); for (const k in meshById) delete meshById[k];
+  const plan = resultPlan(), res = !S.struct && !S.preview;
+  for (const n of S.nodes) {
+    const lv = selLevelOf(n); if ((n.cut && (!lv || res)) || (S.tool === 'sketch' && n.id === SKD.edit)) continue;
+    const { g } = geoOf(n), proxy = plan.get(n.id) && !((n.hole || n.isx) && (S.sel === n.id || S.msel.includes(n.id)));   // il foro scelto direttamente si vede in trasparenza
+    const ghost = n.hole || n.isx, m = new THREE.Mesh(g, proxy ? proxyMat : bodyMat(n, lv));
+    m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = ghost ? 2 : 0;
+    if (proxy) m.userData.proxy = true; else { m.castShadow = !ghost && !S.xray; m.add(bodyEdges(n)); }
+    bodies.add(m); meshById[n.id] = m;
+  }
+  bodies.visible = resGroup.visible = !S.preview; updateGizmos();
+}
+function rawify(ids) {   // inizio di un trascinamento (gizmo): i pezzi calcolati coinvolti tornano ai corpi grezzi
+  liveIds = new Set(ids);
+  for (const r of resGroup.children) {
+    if (!r.visible || !r.userData.ids.some(id => liveIds.has(id))) continue; r.visible = false;
+    for (const id of r.userData.ids) { const m = meshById[id], n = node(id); if (!m || !n || !m.userData.proxy) continue;
+      m.userData.proxy = false; m.material = bodyMat(n, selLevelOf(n)); const l = bodyEdges(n); m.add(l); m.children.splice(m.children.indexOf(l), 1); m.children.unshift(l); }
+  }
+  invalidate();
+}
+/* colpi del raggio sui corpi, tenendo solo le superfici che esistono davvero nella vista calcolata */
+function bodyHits() {
+  const hits = ray.intersectObjects(bodies.children, false).filter(x => x.object.userData.id);
+  if (!resGroup.visible || !resGroup.children.some(r => r.visible)) return hits;
+  const R = ray.intersectObjects(resGroup.children.filter(r => r.visible), false), tol = d => 0.05 + d * 3e-4;
+  const out = hits.filter(h => !h.object.userData.proxy || R.some(r => Math.abs(r.distance - h.distance) < tol(r.distance)));
+  if (R[0] && !(out[0] && out[0].distance < R[0].distance + tol(R[0].distance))) {   // superficie nata dal taglio: si sceglie un corpo del pezzo
+    const ids = R[0].object.userData.ids, h = hits.find(x => ids.includes(x.object.userData.id) && !node(x.object.userData.id)?.hole);
+    if (h) out.unshift({ ...h, distance: R[0].distance, point: R[0].point });
+  }
+  return out;
 }
 let faceOverlay = null, faceOverlays = []; const edgeOverlay = new THREE.Group(); helpers.add(edgeOverlay);
 /* faccia selezionata: gialla, si distingue dal corpo blu */
@@ -1250,7 +1298,7 @@ function updateGizmos() {
 
 /* ============ CSG e statistiche ============ */
 let csgTimer = 0, csgVer = 0;
-import('three-bvh-csg').then(m => { CSG = m; if (csgPendingGeo) { clearGeoCache(); csgPendingGeo = false; sync(); } scheduleCSG(); }).catch(() => {});
+import('three-bvh-csg').then(m => { CSG = m; if (csgPendingGeo) { clearGeoCache(); csgPendingGeo = false; } sync(); scheduleCSG(); }).catch(() => {});
 function bakedGeo(n) { const g = geoOf(n).g.clone(); g.applyMatrix4(matOf(n)); return g; }
 function mergeGeos(list) {
   const arrs = list.map(g => (g.index ? g.toNonIndexed() : g).attributes.position.array); let len = 0; arrs.forEach(a => len += a.length);
@@ -1280,6 +1328,13 @@ function partGeo(mem, hs, ev) {
   if (!geo) geo = mergeGeos(base.map(bakedGeo));
   return { geo, bad };
 }
+function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => (h.g ? h.g === k : true) && boxOfNode(h).intersectsBox(pb)); }
+const partKey = (mem, hs, ev) => (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
+function partEntry(mem, hs, ev) {
+  const key = partKey(mem, hs, ev); let e = partCache.get(key);
+  if (!e) { const { geo, bad } = partGeo(mem, hs, ev); e = { geo, approx: bad, vol: volumeOf(geo) }; partCache.set(key, e); }
+  return e;
+}
 function computeParts() {
   const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole);
   if (!solids.length) return null;
@@ -1287,11 +1342,7 @@ function computeParts() {
   const parts = []; let approx = false;
   const ev = csgEval(), used = new Map();
   for (const [k, mem] of groups) {
-    const pb = modelBox(false, mem);
-    const hs = holes.filter(h => (h.g ? h.g === k : true) && boxOfNode(h).intersectsBox(pb));
-    const key = (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
-    let e = partCache.get(key);
-    if (!e) { const { geo, bad } = partGeo(mem, hs, ev); e = { geo, approx: bad, vol: volumeOf(geo) }; }
+    const hs = partHoles(k, mem, holes), key = partKey(mem, hs, ev), e = partEntry(mem, hs, ev);
     used.set(key, e); if (e.approx) approx = true;
     const m0 = mem.find(x => !x.isx) || mem[0];
     parts.push({ key: k, geo: e.geo, vol: e.vol, color: m0.color || COLORS[0], name: mem.length > 1 ? 'Pezzo ' + m0.name : m0.name });
@@ -1632,7 +1683,7 @@ function boolOp(kind, tk) {
     }
     clearSel(); S.sel = tms[0].id; S.level = 'part';   // resta selezionato il pezzo risultante
   });
-  toast(kind === 'union' ? 'Uniti in un solo pezzo' : kind === 'cut' ? `«${T.name}» tagliato: gli altri oggetti ora sono fori del pezzo (rossi)` : `Intersezione: di «${T.name}» resta solo la parte in comune (gli altri sono in viola)`);
+  toast(kind === 'union' ? 'Uniti in un solo pezzo' : kind === 'cut' ? `«${T.name}» tagliato: gli altri oggetti ora sono fori del pezzo (li vedi con «Struttura»)` : `Intersezione: di «${T.name}» resta solo la parte in comune (i corpi usati li vedi con «Struttura»)`);
 }
 function boolHTML() {
   const U = selPieces();
@@ -2421,7 +2472,7 @@ function sketchTap(e) {
   if (SKD.trace) { const q = skPlanePt(e); SKD.trace = false; if (q) autoTrace(q); else skChanged(); return; }
   if (SKD.cal) { if (SKD.cal.length < 2) { const q = skPlanePt(e); if (q) { SKD.cal.push(q.map(r2)); skChanged(); } } return; }
   if (SKD.pick || e.ctrlKey || e.metaKey) {   // scegli la faccia su cui disegnare
-    const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
+    const h = bodyHits()[0];
     const n = h && node(h.object.userData.id), fid = n && faceFromHit(n, h);
     if (!n || !PLANAR(fid)) { toast('Scegli una faccia piana di un pezzo'); return; }
     SKD.pick = false; setPlane(planeFromFace(n, fid), n); lookAtPlane(); toast('Ora disegni ' + SK.label); skChanged(); return;
@@ -2787,6 +2838,7 @@ canvas.addEventListener('pointerdown', e => {
       const v = new THREE.Vector2(p1.x - p0.x, p1.y - p0.y); let ppm = v.length() / 10; if (ppm < 0.05) { v.set(0, -1); ppm = 1; }
       drag = { snap: snapshot(), base: structuredClone(n), dir: v.normalize(), ppm, x: e.clientX, y: e.clientY, delta: 0, face: S.face, deform: !isMultiFace() && deformOn() };
       if (isMultiFace()) { drag.multi = S.fsel.slice(); drag.bases = {}; drag.multi.forEach(f => { drag.bases[f.id] ||= structuredClone(node(f.id)); }); }
+      rawify(drag.multi ? drag.multi.map(f => f.id) : [n.id]);
       orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopPropagation();
     }
   }
@@ -2814,7 +2866,7 @@ canvas.addEventListener('pointermove', e => {
   }
   if (!drag && e.pointerType === 'mouse' && !e.buttons && !S.preview && !S.mode && ['select', 'move', 'rotate', 'scale'].includes(S.tool) && S.filt !== 'face') {
     if (!hoverRAF) hoverRAF = requestAnimationFrame(() => {
-      hoverRAF = 0; setRay(e); const h = ray.intersectObjects(bodies.children, false).find(x => x.object.userData.id);
+      hoverRAF = 0; setRay(e); const h = bodyHits()[0];
       const pe = pickEdge(e, h); const ok = pe && pe.d < (S.filt === 'edge' ? 20 : 9);
       const key = ok ? pe.id + ':' + pe.eid : ''; if (key === hoverKey) return; hoverKey = key; clearGroup(hoverGroup); invalidate();
       canvas.style.cursor = ok ? 'pointer' : '';
@@ -2847,7 +2899,7 @@ canvas.addEventListener('pointerup', e => {
     const m = marq; marq = null; $('#marq').style.display = 'none'; orbit.enabled = true;
     if (m.on) { down = null; marqueeSelect(m); return; }
   }
-  if (drag) { orbit.enabled = true; labels.drag = null; if (drag.delta) pushUndo(drag.snap); drag = null; changed(); down = null; return; }
+  if (drag) { orbit.enabled = true; labels.drag = null; liveIds = null; if (drag.delta) pushUndo(drag.snap); drag = null; changed(); down = null; return; }
   if (!down || tcWasDragging) { down = null; return; }
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
   if (moved > 7) return;
@@ -2891,9 +2943,9 @@ function marqueeSelect(m) {
 let lastTap = null;
 function onTap(e) {
   if (S.tool === 'sketch') { sketchTap(e); return; }
-  const hits = ray.intersectObjects(S.preview ? resultGroup.children : bodies.children, false);
+  const hits = S.preview ? ray.intersectObjects(resultGroup.children, false) : bodyHits();
   if (S.tool === 'measure') { const p = hits[0]?.point || groundPoint(); if (!p) return; if (S.measure.length >= 2) S.measure = []; S.measure.push(p.clone()); drawMeasure(); return; }
-  if (S.preview) { toast('Esci da Anteprima per modificare'); return; }
+  if (S.preview) { toast('Esci dall\'anteprima di stampa per modificare (tasto P o menu)'); return; }
   if (S.cut) {   // clic sul pezzo: il taglio va in quel punto
     const ms = cutSet() || [], hh = hits.find(x => ms.some(m => m.id === x.object.userData.id)), R = hh && cutRange();
     if (R) setCutAt(Math.round((hh.point.getComponent(R.i) - R.c) * 10) / 10); return;
@@ -3015,7 +3067,13 @@ function toggleEdgeKind() {
 $('#bUndo').onclick = () => { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); };
 $('#bRedo').onclick = () => { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); };
 function syncPreviewBtn() { $('#bPrev').classList.toggle('on', S.preview); }
-$('#bPrev').onclick = () => { S.preview = !S.preview; syncPreviewBtn(); if (!S.preview) $('#prevbar').classList.remove('on'); if (S.preview) { S.face = null; S.edges = []; endMode(); if (S.tool !== 'select' && S.tool !== 'measure') setTool('select'); } changed(); toast(S.preview ? 'Anteprima: risultato finale con i fori sottratti' : 'Modifica'); };
+function toggleStruct() {
+  S.struct = !S.struct; store.set('f3struct', S.struct); $('#bStruct').classList.toggle('on', S.struct);
+  if (S.preview) { S.preview = false; syncPreviewBtn(); $('#prevbar').classList.remove('on'); }
+  changed(); toast(S.struct ? 'Struttura: corpi originali, fori e tagli visibili in trasparenza' : 'Vista del pezzo finito: tagli e fori già applicati', 2200);
+}
+$('#bStruct').onclick = toggleStruct; $('#bStruct').classList.toggle('on', S.struct);
+$('#bPrev').onclick = () => { closeModals(); S.preview = !S.preview; syncPreviewBtn(); if (!S.preview) $('#prevbar').classList.remove('on'); if (S.preview) { S.face = null; S.edges = []; endMode(); if (S.tool !== 'select' && S.tool !== 'measure') setTool('select'); } changed(); toast(S.preview ? 'Anteprima: risultato finale con i fori sottratti' : 'Modifica'); };
 /* ============ tasti rapidi configurabili ============
    KEYS.map = { azione: [tasto principale, tasto alternativo] }, tasti come «Ctrl+Shift+D», «ArrowLeft», «Numpad7». */
 const KEYLAB = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Delete: 'Canc', Backspace: '⌫', PageUp: 'PagSu', PageDown: 'PagGiù', Enter: 'Invio', Space: 'Spazio', Home: 'Inizio', End: 'Fine', Insert: 'Ins', NumpadAdd: 'Tn +', NumpadSubtract: 'Tn −', NumpadDecimal: 'Tn ,', NumpadEnter: 'Tn Invio', NumpadMultiply: 'Tn *', NumpadDivide: 'Tn /' };
@@ -3030,7 +3088,7 @@ function keyName(e) {
 const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
 const ACTIONS = [
   ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['scale', 'Ridimensiona (gizmo)', () => setTool(S.tool === 'scale' ? 'select' : 'scale')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
-    ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()]]],
+    ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()], ['struct', 'Struttura (fori e tagli)', toggleStruct]]],
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
@@ -3042,7 +3100,7 @@ const ACTIONS = [
 ];
 const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
 const COMMON = { all: ['Ctrl+A'], area: ['A'], 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
-  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'] };
+  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'], struct: ['Shift+S'] };
 const PRESETS = {
   predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
     fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], desk: ['D'], keys: ['K'], help: ['?'] }],
