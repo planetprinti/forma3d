@@ -27,6 +27,7 @@ Poi apri http://localhost:5173
 - Ridimensiona: gizmo a cubetti o misure X/Y/Z in mm o in %, con proporzioni bloccabili (la base resta appoggiata)
 - Il pezzo si vede già finito (fori, tagli, intersezioni applicati); il pulsante «Struttura» (Maiusc+S) mostra i corpi originali con fori e tagli in trasparenza. Anteprima di stampa con gli sbalzi nel menu (tasto P)
 - Più facce insieme: Ctrl+clic aggiunge o toglie facce (anche di oggetti diversi), poi spostale tutte insieme o raccordane i bordi; con più oggetti selezionati, Ctrl+clic su una faccia (o «Facce sopra/sotto») sceglie la stessa faccia su tutti per estruderli insieme
+- Nascondi oggetto (Maiusc+H) e Mostra tutti (Maiusc+Alt+H); occhio accanto a ogni oggetto nell'elenco del progetto
 - Trasparenza (raggi X, Maiusc+X): vedi gli oggetti nascosti dentro altri; clicca di nuovo nello stesso punto per scegliere l'oggetto o la faccia che sta sotto
 - Booleane dalla barra a sinistra: Unisci, Interseca, Taglia (con scelta dell'oggetto principale; il risultato resta modificabile)
 - Modifica pareti: profilo laterale disegnato a mano (punti, curve di Bézier, forme pronte onda/zig-zag/botte/clessidra/svasata) applicabile a ogni oggetto

@@ -822,11 +822,11 @@ let liveIds = null;   // durante un trascinamento i pezzi coinvolti si mostrano 
 function bodyMat(n, lv) { return n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv); }
 function bodyEdges(n) { return new THREE.LineSegments(geoOf(n).edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat); }
 function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'proxy' per i corpi che rappresentano
-  const plan = new Map(); if (S.struct || S.preview || !(MF || CSG)) return plan;
+  const plan = new Map(); if (S.struct || S.xray || S.preview || !(MF || CSG)) return plan;   // con la trasparenza si vedono i corpi veri, anche quelli dentro altri
   const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole), ev = csgEval();
   const groups = new Map(); solids.forEach(n => { const k = n.g || n.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); });
   for (const [k, mem] of groups) {
-    const hs = partHoles(k, mem, holes); if (!hs.length && !mem.some(x => x.isx)) continue;
+    const hs = partHoles(k, mem, holes); if (!hs.length && !mem.some(x => x.isx) || mem.some(x => x.hid)) continue;
     if (liveIds && (mem.some(x => liveIds.has(x.id)) || hs.some(x => liveIds.has(x.id)))) continue;
     const e = partEntry(mem, hs, ev); if (!e || e.approx) continue;
     e.disp ||= (() => { const g = creasedNormals(e.geo, 30); return { g, edges: featureEdges(g, 30) }; })();
@@ -839,8 +839,9 @@ function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'prox
 }
 function sync() {
   bodies.clear(); resGroup.clear(); for (const k in meshById) delete meshById[k];
-  const plan = resultPlan(), res = !S.struct && !S.preview;
+  const plan = resultPlan(), res = !S.struct && !S.xray && !S.preview;
   for (const n of S.nodes) {
+    if (n.hid) continue;
     const lv = selLevelOf(n); if ((n.cut && (!lv || res)) || (S.tool === 'sketch' && n.id === SKD.edit)) continue;
     const { g } = geoOf(n), proxy = plan.get(n.id) && !((n.hole || n.isx) && (S.sel === n.id || S.msel.includes(n.id)));   // il foro scelto direttamente si vede in trasparenza
     const ghost = n.hole || n.isx, m = new THREE.Mesh(g, proxy ? proxyMat : bodyMat(n, lv));
@@ -1059,7 +1060,7 @@ function renderMultiPanel(el) {
   ${selPieces().length > 1 ? `<h4>Booleane</h4>${boolHTML()}` : ''}
   <h4>Azioni</h4>
   <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG || ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="separate" title="Ogni pezzo composto torna in corpi indipendenti; un STL con più parti staccate diventa un corpo per parte">Separa</button>' : ''}${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}<button class="btn sm" data-act="m-hole">${allHole ? 'Rendi solidi' : 'Rendi fori'}</button></div>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Maiusc+H">Nascondi</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
   <p class="hint">Alt+clic su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
 }
 const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" style="margin-right:4px;${ax === 2 ? 'transform:rotate(-90deg)' : ax === 1 ? 'transform:rotate(90deg)' : ''}"><rect x="${m === 0 ? 1 : m === 1 ? 7.25 : 13.5}" y="1" width="1.5" height="14"/><rect x="${m === 0 ? 3 : m === 1 ? 4 : 5}" y="3.5" width="${m === 1 ? 8 : 8}" height="3" rx=".6" opacity=".75"/><rect x="${m === 0 ? 3 : m === 1 ? 5.5 : 8}" y="9.5" width="5" height="3" rx=".6" opacity=".75"/></svg>`;
@@ -1074,8 +1075,10 @@ function renderInspector() {
   if (!n) {
     const sz = boxSize(modelBox()).map(r2);
     const groups = {}; S.nodes.forEach(x => { if (x.g) (groups[x.g] ||= []).push(x); }); const gIdx = Object.keys(groups);
-    el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti</div>
-    <div class="list">${S.nodes.filter(x => !x.cut).map(x => `<button class="li" data-pick="${esc(x.id)}"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}</button>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>
+    const nh = S.nodes.filter(x => x.hid && !x.cut).length;
+    el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti${nh ? ` · ${nh} nascosti` : ''}</div>
+    ${nh ? `<div class="row" style="margin:4px 0 2px"><button class="btn sm pri" data-act="showall">Mostra tutti (${nh} nascosti)</button></div>` : ''}
+    <div class="list">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>
     ${S.nodes.length ? `<h4>Adatta tutto il pezzo a queste misure (mm)</h4>
     <div class="grid3">${numF('X', 'fit.0', sz[0])}${numF('Y', 'fit.1', sz[1])}${numF('Z', 'fit.2', sz[2])}</div>
     <label class="chk"><input type="checkbox" id="fitLock" ${store.get('f3lock', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
@@ -1122,7 +1125,7 @@ function renderInspector() {
   ${n.g || n.isx ? `<label class="chk"><input type="checkbox" data-k="isx" ${n.isx ? 'checked' : ''}> Interseca (del pezzo resta solo la parte dentro questo corpo)</label>` : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
   <h4>Dividi in due</h4>
   <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
   <h4>Serie lineare</h4>
@@ -1392,7 +1395,16 @@ function distributeSel(ax) {
   commit(() => { let cur = U[0].b.max[k] + gap; U.slice(1, -1).forEach(u => { const d = cur - u.b.min[k]; u.ms.forEach(x => x.pos[ax] = r2(x.pos[ax] + d)); cur += size(u) + gap; }); });
   toast(`Distribuiti in ${'XYZ'[ax]}: spazio uguale di ${fmt(gap)} mm fra gli oggetti`);
 }
-function selectAll() { if (S.tool === 'sketch') return; const ids = S.nodes.filter(n => !n.cut).map(n => n.id); setMulti(ids); changed(); if (ids.length > 1) toast(`${ids.length} oggetti selezionati`); }
+/* nascondi: n.hid = true, il corpo resta nel progetto (e nell'esportazione) ma non si vede né si seleziona */
+function hideSel() {
+  const n = node(S.sel); if (!n) { toast('Seleziona prima cosa nascondere'); return; }
+  const ids = manyBodies() ? selMoveSet().map(x => x.id) : S.level === 'part' ? groupOf(n).map(x => x.id) : [n.id];
+  commit(() => { ids.forEach(id => { const x = node(id); if (x) x.hid = true; }); clearSel(); });
+  toast(`${ids.length > 1 ? ids.length + ' oggetti nascosti' : '«' + n.name + '» nascosto'} · per rivederli: «Mostra tutti» nel pannello del progetto (Maiusc+Alt+H)`, 3200);
+}
+function showAll() { const h = S.nodes.filter(x => x.hid); if (!h.length) { toast('Nessun oggetto nascosto'); return; } commit(() => h.forEach(x => delete x.hid)); toast(`${h.length} ${h.length > 1 ? 'oggetti di nuovo visibili' : 'oggetto di nuovo visibile'}`); }
+function toggleHid(id) { const x = node(id); if (!x) return; commit(() => { if (x.hid) delete x.hid; else { x.hid = true; if (selIds().includes(id)) clearSel(); } }); }
+function selectAll() { if (S.tool === 'sketch') return; const ids = S.nodes.filter(n => !n.cut && !n.hid).map(n => n.id); setMulti(ids); changed(); if (ids.length > 1) toast(`${ids.length} oggetti selezionati`); }
 function joinInto(list, target) { const g = target.g || ('p' + uid().slice(1)); target.g = g; list.forEach(x => x.g = g); }
 function unjoin(n) { const g = n.g; if (!g) return; delete n.g; const rest = S.nodes.filter(x => x.g === g); if (rest.length === 1) delete rest[0].g; }
 function baseOf(n) {
@@ -1482,6 +1494,7 @@ function renderCutPanel(el) {
   <p class="hint">Trascina il piano rosso col mouse (o col dito), oppure usa le frecce della tastiera: ogni pressione sposta di ${fmt(S.step)} mm, con Maiusc di ${fmt(S.step * 10)} mm. Un clic sul pezzo porta il taglio in quel punto. X, Y, Z cambiano l'orientamento.</p>`;
 }
 $('#tSplit').onclick = splitSel;
+$('#tHide').onclick = () => { if (S.sel) hideSel(); else showAll(); };
 $('#mbOk').onclick = () => { if (S.cut) doCut(); };
 
 /* porta sul piano */
@@ -1637,7 +1650,8 @@ $('#insp').addEventListener('click', e => {
     if (c === 'go') doCut(); else if (c === 'no') { endCut(); changed(); } else if (c === 'mid') setCutAt(0);
     else { S.cut.ax = c; S.cut.at = 0; store.set('f3sax', c); drawCut(); renderInspector(); } return; }
   if (t.dataset.rs) { const p = t.dataset.rs === 'go' ? parseFloat($('#rsP')?.value) : +t.dataset.rs; if (p > 0 && p !== 100) resizeSel([p / 100, p / 100, p / 100]); return; }
-  if (t.dataset.pick) { clearSel(); S.sel = t.dataset.pick; changed(); return; }
+  if (t.dataset.vis) { toggleHid(t.dataset.vis); return; }
+  if (t.dataset.pick) { const x = node(t.dataset.pick); if (x?.hid) { toggleHid(x.id); toast('«' + x.name + '» di nuovo visibile'); } clearSel(); S.sel = t.dataset.pick; changed(); return; }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
   if (isMulti()) {
     const a = t.dataset.act, ns = S.msel.map(node).filter(Boolean);
@@ -1653,7 +1667,7 @@ $('#insp').addEventListener('click', e => {
     else if (a === 'separate') separateSel();
     else if (t.dataset.bool) boolOp(t.dataset.bool, boolTarget());
     else if (a === 'm-join') joinSel(); else if (a === 'm-unjoin') unjoinSel(); else if (a === 'm-hole') toggleHoleSel();
-    else if (a === 'bed') layOnBed(); else if (a === 'dup') duplicateSel(); else if (a === 'fix') fixImperfections(); else if (a === 'del') deleteSel();
+    else if (a === 'bed') layOnBed(); else if (a === 'dup') duplicateSel(); else if (a === 'fix') fixImperfections(); else if (a === 'del') deleteSel(); else if (a === 'hide') hideSel();
     return;
   }
   const n = node(S.sel);
@@ -1698,6 +1712,8 @@ $('#insp').addEventListener('click', e => {
   if (a === 'desel') { clearSel(); changed(); }
   else if (a === 'fix') fixImperfections();
   else if (a === 'split') splitSel();
+  else if (a === 'hide') hideSel();
+  else if (a === 'showall') showAll();
   else if (a === 'bed') layOnBed();
   else if (a === 'sketchface') setTool('sketch');
   else if (a === 'drop-all') commit(dropAll);
@@ -2707,7 +2723,7 @@ function keyName(e) {
 const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
 const ACTIONS = [
   ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['scale', 'Ridimensiona (gizmo)', () => setTool(S.tool === 'scale' ? 'select' : 'scale')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
-    ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()], ['struct', 'Struttura (fori e tagli)', toggleStruct]]],
+    ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()], ['struct', 'Struttura (fori e tagli)', toggleStruct], ['hide', 'Nascondi oggetto', hideSel], ['showall', 'Mostra tutti gli oggetti', showAll]]],
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
@@ -2719,7 +2735,7 @@ const ACTIONS = [
 ];
 const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
 const COMMON = { all: ['Ctrl+A'], area: ['A'], 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
-  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'], struct: ['Shift+S'] };
+  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'], struct: ['Shift+S'], hide: ['Shift+H'], showall: ['Alt+Shift+H'] };
 const PRESETS = {
   predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
     fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], desk: ['D'], keys: ['K'], help: ['?'] }],
@@ -3196,6 +3212,7 @@ function sanitize(list) {
       hole: !!r.hole, color: /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : COLORS[0] };
     if (typeof r.g === 'string' && /^[\w-]{1,24}$/.test(r.g)) n.g = r.g;
     if (r.cut && n.hole) n.cut = true;
+    if (r.hid) n.hid = true;
     if (typeof r.isx === 'string' && /^[\w-]{1,24}$/.test(r.isx) && !n.hole) n.isx = r.isx;
     const W = r.wall; if (W && W.H > 0 && W.H < 5000 && Array.isArray(W.pts) && W.pts.length >= 2 && W.pts.length <= 120) {
       const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
