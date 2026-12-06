@@ -844,6 +844,7 @@ function updateGizmos() {
   if (faceOverlay) { faceOverlay.parent?.remove(faceOverlay); faceOverlay.geometry.dispose(); faceOverlay = null; }
   faceOverlays.forEach(o => { o.parent?.remove(o); o.geometry.dispose(); }); faceOverlays = []; checkFsel();
   clearGroup(edgeOverlay); arrow.visible = false; tc.detach();
+  if (S.cut) { drawCut(); return; }
   const n = node(S.sel); const m = n && meshById[n.id];
   if (!m || S.preview) return;
   m.updateMatrixWorld();
@@ -1016,6 +1017,7 @@ const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill=
 function renderInspector() {
   checkFsel(); const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
+  if (S.cut && node(S.cut.id)) { renderCutPanel(el); return; }
   if (S.wallEdit && !(S.wallEdit === S.sel && !isMulti() && n)) S.wallEdit = null;
   $('#tWall')?.classList.toggle('on', !!S.wallEdit);
   if (S.wallEdit) { renderWallPanel(el, n); return; }
@@ -1073,8 +1075,7 @@ function renderInspector() {
   <h4>Azioni</h4>
   <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
   <h4>Dividi in due</h4>
-  <div class="grid3"><div class="fld"><label>Taglio lungo</label><select id="sAx">${['auto', 'x', 'y', 'z'].map(a => `<option value="${a}" ${store.get('f3sax', 'auto') === a ? 'selected' : ''}>${a === 'auto' ? 'Lato lungo' : a.toUpperCase()}</option>`).join('')}</select></div>${numF('Dal centro mm', 'split.at', store.get('f3sat', 0))}${numF('Distanza mm', 'split.gap', store.get('f3sgap', 2))}</div>
-  <div class="row" style="margin-top:6px"><button class="btn sm" data-act="split">Dividi</button></div>
+  <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
   <h4>Serie lineare</h4>
   <div class="grid3">${numF('Copie totali', 'arr.n', store.get('f3arrN', 3), 1)}${numF('Passo X', 'arr.x', store.get('f3arrX', 20))}${numF('Passo Y', 'arr.y', store.get('f3arrY', 0))}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-act="arr-lin">Crea serie lineare</button></div>
@@ -1377,14 +1378,62 @@ function splitPart(n, axis, at, gap) {
   commit(() => { S.nodes = S.nodes.filter(x => !ms.includes(x)).concat(A, B); clearSel(); S.sel = A[0].id; S.level = 'part'; });
   toast(`Diviso lungo ${axis.toUpperCase()}: due parti separate${gap ? ', distanziate di ' + fmt(gap) + ' mm' : ''}`);
 }
+/* taglio interattivo: S.cut = { id, ax, at (mm dal centro), gap }. Il piano rosso si trascina col mouse/dito,
+   si sposta con le frecce (passo S.step, Maiusc ×10) o col campo del pannello; clic sul pezzo = taglio in quel punto; Invio taglia, Esc annulla. */
+const cutGroup = new THREE.Group(); helpers.add(cutGroup); let cutDrag = null, cutPlane = null;
+const cutMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: .28, side: THREE.DoubleSide, depthWrite: false });
+const cutLineMat = new THREE.LineBasicMaterial({ color: 0xff3b30, depthTest: false, transparent: true, opacity: .9 });   // il bordo del piano si vede anche dietro al pezzo
+const cutSet = () => { const n = S.cut && node(S.cut.id); return n ? groupOf(n).filter(x => !x.cut) : null; };
+function cutRange() { const ms = cutSet(); if (!ms) return null; const b = modelBox(true, ms), i = 'xyz'.indexOf(S.cut.ax); return { b, i, lo: b.min.getComponent(i), hi: b.max.getComponent(i), c: (b.min.getComponent(i) + b.max.getComponent(i)) / 2 }; }
 function splitSel() {
   const n = node(S.sel); if (!n) { toast('Seleziona prima il corpo da dividere'); return; }
   if (isMulti()) { toast('Dividi lavora su un oggetto alla volta: selezionane uno solo'); return; }
+  if (S.cut) { doCut(); return; }
+  if (S.tool !== 'select') setTool('select');
   let ax = store.get('f3sax', 'auto');
   if (ax === 'auto') { const s = modelBox(true, groupOf(n)).getSize(V3()); ax = s.x >= s.y && s.x >= s.z ? 'x' : s.y >= s.z ? 'y' : 'z'; }
-  splitPart(n, ax, store.get('f3sat', 0), store.get('f3sgap', 2));
+  S.cut = { id: n.id, ax, at: 0, gap: store.get('f3sgap', 2) }; S.face = null; S.edges = []; S.fsel = []; S.level = 'body';
+  $('#mbText').textContent = 'Trascina il piano rosso o usa le frecce, poi Invio per tagliare'; $('#mbJoinL').style.display = 'none'; $('#mbOk').style.display = ''; $('#modebar').classList.add('on');
+  changed(); openInsp();
+}
+function endCut() { S.cut = null; cutDrag = null; clearGroup(cutGroup); cutPlane = null; labels.cut = null; $('#mbOk').style.display = 'none'; if (!S.mode) $('#modebar').classList.remove('on'); invalidate(); }
+function doCut() { const c = S.cut, n = c && node(c.id); if (!n) { endCut(); return; } endCut(); splitPart(n, c.ax, c.at, c.gap); }
+function setCutAt(v) {
+  const R = cutRange(); if (!R) return; const half = (R.hi - R.lo) / 2 - 0.2;
+  S.cut.at = r2(Math.max(-half, Math.min(half, v))); drawCut(); syncCutPanel();
+}
+function cutText() { const R = cutRange(); if (!R) return ''; const x = R.c + S.cut.at; return `${S.cut.ax.toUpperCase()} ${fmt(r2(x))} mm · parti di ${fmt(r2(x - R.lo))} e ${fmt(r2(R.hi - x))} mm`; }
+function drawCut() {
+  clearGroup(cutGroup); cutPlane = null; labels.cut = null;
+  const R = cutRange(); if (!R) { if (S.cut) endCut(); return; }
+  const sz = R.b.getSize(V3()).addScalar(8), ctr = R.b.getCenter(V3()), i = R.i, x = R.c + S.cut.at;
+  const w = [sz.y, sz.x, sz.x][i], h = [sz.z, sz.z, sz.y][i];
+  const geo = new THREE.PlaneGeometry(w, h); if (i === 0) geo.rotateY(Math.PI / 2); else if (i === 1) geo.rotateX(Math.PI / 2);
+  const m = new THREE.Mesh(geo, cutMat); m.position.copy(ctr).setComponent(i, x); m.renderOrder = 6;
+  const ol = new THREE.LineSegments(new THREE.EdgesGeometry(geo), cutLineMat); ol.renderOrder = 999; m.add(ol); cutGroup.add(m); cutPlane = m;
+  labels.cut = { at: m.position.clone().add(V3(0, 0, h / 2)), text: cutText() }; invalidate();
+}
+function syncCutPanel() { const el = $('#cutAt'); if (el && document.activeElement !== el) el.value = S.cut.at; const t = $('#cutInfo'); if (t) t.textContent = cutText(); }
+function cutAxisPx() {   // direzione a schermo dell'asse di taglio e pixel per mm
+  const R = cutRange(), c = R.b.getCenter(V3()), d = V3().setComponent(R.i, 10), p0 = toPx(c), p1 = toPx(c.clone().add(d));
+  const v = new THREE.Vector2(p1.x - p0.x, p1.y - p0.y); let ppm = v.length() / 10; if (ppm < 0.05) { v.set(0, -1); ppm = 1; } return { v: v.normalize(), ppm };
+}
+function cutNudge(key, big) {
+  const { v } = cutAxisPx(), st = S.step * (big ? 10 : 1);
+  const sg = key === 'arrowright' ? Math.sign(v.x) || 1 : key === 'arrowleft' ? -(Math.sign(v.x) || 1) : key === 'arrowup' ? Math.sign(-v.y) || 1 : -(Math.sign(-v.y) || 1);
+  setCutAt(S.cut.at + sg * st);
+}
+function renderCutPanel(el) {
+  const n = node(S.cut.id);
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>Dividi «${esc(n?.name || '')}»</h3><div class="sub" style="margin:0" id="cutInfo">${esc(cutText())}</div></div><button class="ib" data-cut="no" title="Annulla (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <h4>Taglio perpendicolare a</h4>
+  <div class="row">${['x', 'y', 'z'].map(a => `<button class="btn sm ${S.cut.ax === a ? 'pri' : ''}" data-cut="${a}">${a.toUpperCase()}</button>`).join('')}</div>
+  <div class="grid3" style="margin-top:6px"><div class="fld"><label>Dal centro mm</label><input type="number" inputmode="decimal" step="0.5" id="cutAt" value="${S.cut.at}"></div><div class="fld"><label>Distanza mm</label><input type="number" inputmode="decimal" step="0.5" min="0" id="cutGap" value="${S.cut.gap}"></div></div>
+  <div class="row" style="margin-top:8px"><button class="btn sm pri" data-cut="go">Taglia (Invio)</button><button class="btn sm" data-cut="mid">Al centro</button><button class="btn sm" data-cut="no">Annulla (Esc)</button></div>
+  <p class="hint">Trascina il piano rosso col mouse (o col dito), oppure usa le frecce della tastiera: ogni pressione sposta di ${fmt(S.step)} mm, con Maiusc di ${fmt(S.step * 10)} mm. Un clic sul pezzo porta il taglio in quel punto. X, Y, Z cambiano l'orientamento.</p>`;
 }
 $('#tSplit').onclick = splitSel;
+$('#mbOk').onclick = () => { if (S.cut) doCut(); };
 
 /* porta sul piano */
 function layOnBed() {
@@ -1491,10 +1540,10 @@ $('#bXray').onclick = toggleXray; $('#bXray').classList.toggle('on', S.xray);
 function startMode(m) {
   S.mode = m; const bar = $('#modebar'); bar.classList.add('on');
   $('#mbText').textContent = m.kind === 'mate' ? 'Tocca la faccia dell\'altro oggetto su cui appoggiarlo' : 'Tocca l\'oggetto a cui aggiungerlo';
-  $('#mbJoinL').style.display = m.kind === 'mate' ? '' : 'none';
+  $('#mbJoinL').style.display = m.kind === 'mate' ? '' : 'none'; $('#mbOk').style.display = 'none';
 }
-function endMode() { S.mode = null; $('#modebar').classList.remove('on'); }
-$('#mbCancel').onclick = endMode;
+function endMode() { S.mode = null; if (S.cut) return; $('#modebar').classList.remove('on'); }
+$('#mbCancel').onclick = () => { if (S.cut) { endCut(); changed(); } else endMode(); };
 
 $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
@@ -1502,6 +1551,8 @@ $('#insp').addEventListener('change', e => {
   if (t.id === 'rsLock') { S.scaleLock = t.checked; store.set('f3slock', t.checked); return; }
   if (/^rs[012]$/.test(t.id)) { const i = +t.id[2], v = parseFloat(t.value), cur = boxSize(scaleBox(scaleSet())); if (!(v > 0) || !(cur[i] > 0)) return; const k = v / cur[i]; resizeSel(S.scaleLock ? [k, k, k] : cur.map((_, j) => j === i ? k : 1)); return; }
   if (t.id === 'rsP') return;
+  if (S.cut && t.id === 'cutAt') { setCutAt(parseFloat(t.value) || 0); return; }
+  if (S.cut && t.id === 'cutGap') { S.cut.gap = Math.max(0, parseFloat(t.value) || 0); store.set('f3sgap', S.cut.gap); return; }
   if (t.id === 'sAx') { store.set('f3sax', t.value); return; }
   if (t.id === 'fitLock') { store.set('f3lock', t.checked); return; }
   if (t.id === 'alLast') { S.alignLast = t.checked; store.set('f3alr', t.checked); return; }
@@ -1533,6 +1584,9 @@ $('#insp').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) { if (narrow.matches && e.target.closest('h3')) $('#insp').classList.toggle('min'); return; }
   if (S.tool === 'sketch') { sketchPanelClick(t); return; }
   if (S.wallEdit) { wallPanelClick(t); return; }
+  if (t.dataset.cut && S.cut) { const c = t.dataset.cut;
+    if (c === 'go') doCut(); else if (c === 'no') { endCut(); changed(); } else if (c === 'mid') setCutAt(0);
+    else { S.cut.ax = c; S.cut.at = 0; store.set('f3sax', c); drawCut(); renderInspector(); } return; }
   if (t.dataset.rs) { const p = t.dataset.rs === 'go' ? parseFloat($('#rsP')?.value) : +t.dataset.rs; if (p > 0 && p !== 100) resizeSel([p / 100, p / 100, p / 100]); return; }
   if (t.dataset.pick) { clearSel(); S.sel = t.dataset.pick; changed(); return; }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
@@ -1627,6 +1681,7 @@ function setLevel(n, lv) {
 function setTool(t) {
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
+  if (S.cut && t !== 'select') endCut();
   if (t === 'area' && S.tool !== 'area') S.areaBack = ['move', 'rotate', 'scale'].includes(S.tool) ? S.tool : 'select';
   S.tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
@@ -2289,7 +2344,7 @@ function sketchPanelClick(t) {
     SKD.cal = null; refChanged(true); toast(`Scala calibrata: la foto è larga ${fmt(R.w)} mm`);
   }
 }
-$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } if (e.key === 'Enter' && e.target.id === 'rsP') { e.preventDefault(); $('#insp [data-rs="go"]')?.click(); } });
+$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && S.cut && /^cut(At|Gap)$/.test(e.target.id)) { e.preventDefault(); e.target.dispatchEvent(new Event('change', { bubbles: true })); doCut(); return; } if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } if (e.key === 'Enter' && e.target.id === 'rsP') { e.preventDefault(); $('#insp [data-rs="go"]')?.click(); } });
 $('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref && S.tool === 'sketch') { S.ref.op = e.target.value / 100; drawSketch(); } });
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -2337,6 +2392,10 @@ let down = null, drag = null, marq = null;
 canvas.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY }; tcWasDragging = false;
   if (S.tool === 'sketch' && e.isPrimary && skPointerDown(e)) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); return; }
+  if (S.cut && cutPlane && e.isPrimary && e.button === 0) {   // trascina il piano di taglio
+    setRay(e); if (ray.intersectObject(cutPlane, false)[0]) { cutDrag = { x: e.clientX, y: e.clientY, at0: S.cut.at, ...cutAxisPx() }; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; e.stopPropagation(); }
+    return;
+  }
   if (e.isPrimary && e.button === 0 && !S.preview && !S.mode && !tc.axis && (S.tool === 'area' || (e.altKey && ['select', 'move', 'rotate', 'scale'].includes(S.tool)))) {
     marq = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, on: false, mouse: e.pointerType === 'mouse' };
     orbit.enabled = false; canvas.setPointerCapture(e.pointerId); clearHover(); return;
@@ -2364,6 +2423,11 @@ function edgeTube(n, eid, mat, radMul) {
 }
 canvas.addEventListener('pointermove', e => {
   if (S.tool === 'sketch') { skPointerMove(e); return; }
+  if (S.cut) {
+    if (cutDrag) { const d = ((e.clientX - cutDrag.x) * cutDrag.v.x + (e.clientY - cutDrag.y) * cutDrag.v.y) / cutDrag.ppm; setCutAt(Math.round((cutDrag.at0 + d) * 10) / 10); return; }
+    if (e.pointerType === 'mouse' && !e.buttons && cutPlane) { setRay(e); canvas.style.cursor = ray.intersectObject(cutPlane, false)[0] ? 'grab' : ''; }
+    return;
+  }
   if (marq) {
     marq.x1 = e.clientX; marq.y1 = e.clientY; marq.on ||= Math.hypot(marq.x1 - marq.x0, marq.y1 - marq.y0) > 7;
     const el = $('#marq'); if (marq.on) Object.assign(el.style, { display: 'block', left: Math.min(marq.x0, marq.x1) + 'px', top: Math.min(marq.y0, marq.y1) + 'px', width: Math.abs(marq.x1 - marq.x0) + 'px', height: Math.abs(marq.y1 - marq.y0) + 'px' });
@@ -2398,6 +2462,7 @@ canvas.addEventListener('pointermove', e => {
 canvas.addEventListener('pointerleave', clearHover);
 canvas.addEventListener('pointercancel', () => { if (marq) { marq = null; $('#marq').style.display = 'none'; orbit.enabled = true; } });
 canvas.addEventListener('pointerup', e => {
+  if (cutDrag) { cutDrag = null; orbit.enabled = true; down = null; canvas.style.cursor = 'grab'; syncCutPanel(); return; }
   if (skDrag) { orbit.enabled = true; skPointerUp(e); down = null; return; }
   if (marq) {
     const m = marq; marq = null; $('#marq').style.display = 'none'; orbit.enabled = true;
@@ -2450,6 +2515,10 @@ function onTap(e) {
   const hits = ray.intersectObjects(S.preview ? resultGroup.children : bodies.children, false);
   if (S.tool === 'measure') { const p = hits[0]?.point || groundPoint(); if (!p) return; if (S.measure.length >= 2) S.measure = []; S.measure.push(p.clone()); drawMeasure(); return; }
   if (S.preview) { toast('Esci da Anteprima per modificare'); return; }
+  if (S.cut) {   // clic sul pezzo: il taglio va in quel punto
+    const ms = cutSet() || [], hh = hits.find(x => ms.some(m => m.id === x.object.userData.id)), R = hh && cutRange();
+    if (R) setCutAt(Math.round((hh.point.getComponent(R.i) - R.c) * 10) / 10); return;
+  }
   // raggi X: cliccando di nuovo nello stesso punto si passa all'oggetto/faccia successivo lungo il raggio
   const bh = hits.filter(x => x.object.userData.id); let h = bh[0], cyc = null;
   if (S.xray && bh.length > 1 && lastTap && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 6 && Date.now() - lastTap.t < 4000) {
@@ -2674,6 +2743,12 @@ addEventListener('keydown', e => {
     if (!e.ctrlKey && !e.metaKey && !e.altKey && km) { skSetMode(km); return; }
     if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.cal || SKD.trace)) { SKD.pick = false; SKD.sel = -1; SKD.cal = null; SKD.trace = false; skChanged(); return; }
     if (k === 'escape' && SKD.pts.length && !SKD.closed && !SKD.edit) { skPush(); skNewLoop(); skChanged(); clearGroup(skHover); labels.sk = null; return; }   // chiude il tratto in corso
+  }
+  if (S.cut) {
+    if (k.startsWith('arrow')) { e.preventDefault(); cutNudge(k, e.shiftKey); return; }
+    if (k === 'enter') { e.preventDefault(); doCut(); return; }
+    if (k === 'escape') { endCut(); changed(); return; }
+    if (['x', 'y', 'z'].includes(k) && !e.ctrlKey && !e.metaKey && !e.altKey) { S.cut.ax = k; S.cut.at = 0; store.set('f3sax', k); drawCut(); renderInspector(); return; }
   }
   if (S.wallEdit && (k === 'delete' || k === 'backspace')) { e.preventDefault(); const n = node(S.wallEdit); if (n && WED.sel >= 0) wallDelPt(n); return; }
   if (S.wallEdit && k === 'escape') { if (WED.sel >= 0) { WED.sel = -1; renderInspector(); } else closeWall(); return; }

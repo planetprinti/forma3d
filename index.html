@@ -201,7 +201,7 @@ button{cursor:pointer}
    <button class="ib" data-tool="measure" title="Misura distanza"><svg class="ic"><use href="#i-ruler"/></svg></button>
    <div class="sep"></div>
    <button class="ib" id="tBed" title="Porta sul piano: appoggia la selezione (o la faccia selezionata) sul piatto"><svg class="ic"><use href="#i-bed"/></svg></button>
-   <button class="ib" id="tSplit" title="Dividi: taglia in due il corpo selezionato"><svg class="ic"><use href="#i-cut"/></svg></button>
+   <button class="ib" id="tSplit" title="Dividi: scegli dove tagliare il corpo selezionato (trascina il piano o usa le frecce)"><svg class="ic"><use href="#i-cut"/></svg></button>
    <button class="ib" id="tFix" title="Correggi imperfezioni: raddrizza e mette in squadra"><svg class="ic"><use href="#i-wand"/></svg></button>
   </nav>
   <div class="float stats" id="stats" aria-live="polite"></div>
@@ -223,7 +223,7 @@ button{cursor:pointer}
    <button class="btn sm red" id="skCancel" title="Esci senza creare (Esc)">Esci</button>
    <button class="btn sm pri" id="skDone" title="Crea il solido (Invio)">Crea solido 3D</button>
   </div>
-  <div class="float sketchbar" id="modebar"><span id="mbText" style="font-size:13px;font-weight:500"></span><label class="chk" id="mbJoinL" style="font-size:13px"><input type="checkbox" id="mbJoin" style="accent-color:var(--acc)"> e aggiungi al pezzo</label><button class="btn sm red" id="mbCancel">Annulla</button></div>
+  <div class="float sketchbar" id="modebar"><span id="mbText" style="font-size:13px;font-weight:500"></span><label class="chk" id="mbJoinL" style="font-size:13px"><input type="checkbox" id="mbJoin" style="accent-color:var(--acc)"> e aggiungi al pezzo</label><button class="btn sm pri" id="mbOk" style="display:none">Taglia</button><button class="btn sm red" id="mbCancel">Annulla</button></div>
   <div class="float sketchbar" id="prevbar" style="font-size:13px"><span id="pbText"></span><label class="chk" style="font-size:13px"><input type="checkbox" id="pbOver" checked style="accent-color:var(--hole)"> Sbalzi</label></div>
   <div class="float toast" id="toast" role="status"></div>
   <div id="lbls"></div>
@@ -350,7 +350,7 @@ button{cursor:pointer}
   <li><b>Serie circolare</b>: numero di copie, distanza dal centro del pezzo e angolo iniziale; con «Lascia il pezzo al centro» l'originale resta fermo e le copie gli girano intorno.</li>
   <li><b>Scrivania</b>: ogni progetto si salva da solo, con la sua anteprima. Dalla scrivania li vedi tutti, li apri, rinomini, duplichi o elimini. Sono conservati in questo browser: per un backup usa ☰ → Esporta progetto.</li>
   <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
-  <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato con un piano perpendicolare a X, Y o Z. Asse, posizione del taglio e distanza tra le due metà si regolano nell'ispettore.</li>
+  <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato. Compare un piano rosso: trascinalo col mouse (o col dito), spostalo con le frecce (Maiusc = ×10) o clicca sul pezzo nel punto dove tagliare; X, Y, Z cambiano l'orientamento, la posizione esatta e la distanza tra le metà si scrivono nell'ispettore. Invio taglia, Esc annulla.</li>
   <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>
   <li><b>Corpi separati</b>: ogni oggetto resta un corpo a sé. Si uniscono solo se premi «Aggiungi al pezzo». Nell'anteprima ogni parte ha il suo colore; i fori tolgono materiale dai corpi che attraversano.</li>
   <li><b>Aggiungere sopra</b>: seleziona una faccia e poi tocca una forma nella barra: il nuovo oggetto nasce appoggiato e centrato su quella faccia.</li>

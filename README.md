@@ -34,7 +34,7 @@ Poi apri http://localhost:5173
 - Deforma faccia: cambia le misure (e la posizione) solo della faccia scelta, l'opposta resta uguale (cilindro → tronco di cono, parallelepipedo → tronco di piramide)
 - Push/pull delle facce con la freccia, raccordi e smussi sui singoli spigoli (anche con la rotellina)
 - Fori (corpi che sottraggono materiale), corpi separati che si uniscono solo con «Aggiungi al pezzo»
-- Sposta su (appoggia una faccia su un'altra), Porta sul piano, Dividi, Correggi imperfezioni
+- Sposta su (appoggia una faccia su un'altra), Porta sul piano, Dividi (piano di taglio da trascinare col mouse o spostare con le frecce), Correggi imperfezioni
 - Anteprima di stampa con parti colorate e sbalzi oltre 45° in rosso
 - Foto di riferimento (velina) sotto lo schizzo, con larghezza, posizione, rotazione, trasparenza e calibrazione della scala con 2 punti; ricalco automatico del contorno (tocca la forma, o «Forma principale»), con tolleranza colore e dettaglio regolabili
 - Serie lineare e circolare (numero di copie, distanza dal centro, pezzo che resta al centro con le copie attorno)
