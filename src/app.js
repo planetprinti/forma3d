@@ -2069,7 +2069,6 @@ function skNearSeg(e) {
 }
 /* lati del contorno: curva ↔ dritto, dividi; angoli: raccordo/smusso; contorno: specchia, ruota, duplica, centra */
 const skSmoothPt = q => { if (q.a) return true; if (!q.i || !q.o) return false; const a = len2(q.i), b = len2(q.o); return a > 1e-6 && b > 1e-6 && (q.i[0] * q.o[0] + q.i[1] * q.o[1]) / (a * b) < -0.995; };
-let skLastAdd = null;   // ultimo punto aggiunto col clic (per riconoscere il doppio clic su un lato)
 const skSegN = () => SKD.closed ? SKD.pts.length : SKD.pts.length - 1;
 const skSegCurved = i => { const N = SKD.pts.length, A = SKD.pts[i], B = SKD.pts[(i + 1) % N]; return !!(A.a || B.a || A.o || B.i); };
 function skBow(i, sag = 0.25) {   // lato dritto → arco (verso l'esterno del contorno)
@@ -2084,7 +2083,7 @@ function skStraight(i) {
   const N = SKD.pts.length, A = SKD.pts[i], B = SKD.pts[(i + 1) % N]; if (!A || !B) return; skPush(); skAuto();
   for (const q of [A, B]) if (q.a) delete q.a; delete A.o; delete B.i;
 }
-function skSegToggle(i) { const c = skSegCurved(i); if (c) skStraight(i); else skBow(i); SKD.seg = i; SKD.sel = -1; skChanged(); toast(c ? 'Lato dritto (doppio clic per curvarlo)' : 'Lato curvo: trascina le maniglie per regolarlo · doppio clic per raddrizzarlo', 2600); }
+function skSegToggle(i) { const c = skSegCurved(i); if (c) skStraight(i); else skBow(i); SKD.seg = i; SKD.sel = -1; skChanged(); toast(c ? 'Lato dritto (doppio clic per curvarlo)' : 'Lato curvo: premi sulla curva e trascina per regolarla · doppio clic per raddrizzarla', 2600); }
 function skCorner(i, r, chamfer) {   // raccorda o smussa l'angolo i con arretramento r mm
   const N = SKD.pts.length, P = SKD.pts[i]; if (!P || (!SKD.closed && (i === 0 || i === N - 1)) || N < 3) { toast('Scegli un angolo con due lati'); return; }
   if (P.a || P.i || P.o) { toast('Questo punto è già curvo'); return; }
@@ -2128,21 +2127,15 @@ function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva
 function skPointerDown(e) {
   if (SKD.cal || SKD.pick || SKD.trace || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
-  if (Date.now() - skLastTap.tog < 450) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
+  if (Date.now() - skLastTap.tog < 280) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
   const at = { x: e.clientX, y: e.clientY, moved: false }, drawing = !SKD.closed && SKD.pts.length > 0;
-  // mentre si traccia un contorno aperto: doppio clic su un suo lato = curva (il punto messo dal primo clic si toglie)
-  if (drawing && skLastAdd && Date.now() - skLastAdd.t < 420 && Math.hypot(e.clientX - skLastAdd.x, e.clientY - skLastAdd.y) < 7 && SKD.pts.length === skLastAdd.n) {
-    const o = JSON.parse(SKD.hist[SKD.hist.length - 1]), cur = SKD.pts; SKD.pts = o.pts; const sg = SKD.pts.length > 1 && !SKD.closed && skNearSeg(e); skLastAdd = null; skDrag = { kind: 'none', ...at };
-    if (!sg) { SKD.pts = cur; return true; }   // doppio clic nel vuoto: il secondo clic non aggiunge un punto doppio
-    SKD.hist.pop(); SKD.closed = o.closed; SKD.loops = o.loops || []; skLastTap.tog = Date.now(); skSegToggle(sg.i); return true;
-  }
   const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, ...at, snap: skState() }; return true; }
   if (!drawing) {   // un altro contorno: diventa quello attivo (non mentre se ne traccia uno: il clic aggiunge un punto)
     const lh = skLoopHit(e);
     if (lh) { const snap = skState(); skActivate(lh.k); SKD.sel = -1; skChanged(); if (lh.i >= 0) { skDrag = { kind: 'p', i: lh.i, ...at, snap }; return true; } }
   }
-  if (SKD.closed && SKD.pts.length > 1) { const sg = skNearSeg(e); if (sg) {   // lato: curvo = si piega trascinandolo; dritto (o Alt) = sposta il contorno
+  if (SKD.pts.length > 1) { const sg = skNearSeg(e); if (sg) {   // lato (anche di un contorno aperto): curvo = si piega trascinandolo; dritto (o Alt) = sposta il contorno
     const snap = skState();
     if (skSegCurved(sg.i) && !e.altKey) { skAuto(); const N = SKD.pts.length, A = SKD.pts[sg.i], B = SKD.pts[(sg.i + 1) % N];
       skDrag = { kind: 'bend', i: sg.i, t: Math.max(0.15, Math.min(0.85, sg.t)), q0, ...at, snap, ao: A.o ? [...A.o] : [0, 0], bi: B.i ? [...B.i] : [0, 0], sa: skSmoothPt(A), sb: skSmoothPt(B) }; return true; }
@@ -2204,7 +2197,7 @@ function skPointerMove(e) {
     return;
   }
   // linea elastica dall'ultimo punto al puntatore
-  if (e.pointerType === 'mouse' && !e.buttons && SKD.closed && SKD.pts.length > 1) {   // cursore: mano sui lati curvi (si piegano), frecce sui dritti (spostano)
+  if (e.pointerType === 'mouse' && !e.buttons && SKD.pts.length > 1) {   // cursore: mano sui lati curvi (si piegano), frecce sui dritti (spostano)
     const sg = skNearSeg(e), c = sg ? (skSegCurved(sg.i) && !e.altKey ? 'grab' : 'move') : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c;
   }
   if (e.pointerType !== 'mouse' || e.buttons || SKD.closed || SKD.pick || !SKD.pts.length) { if (skHover.children.length || labels.sk) { clearGroup(skHover); labels.sk = null; invalidate(); } return; }
@@ -2232,7 +2225,7 @@ function skPointerUp(e) {
   if (d.kind === 'bend') d.kind = 'seg';
   if (d.kind === 'seg') {   // clic su un lato = lo sceglie; doppio clic = curva ↔ dritto
     if (d.moved) { skChanged(); return; }
-    const now = Date.now(), dbl = skLastTap.seg === d.i && now - skLastTap.t < 420; skLastTap = { i: -1, t: now, seg: d.i };
+    const now = Date.now(), dbl = skLastTap.seg === d.i && now - skLastTap.t < 550; skLastTap = { i: -1, t: now, seg: d.i };
     if (dbl) { skLastTap.seg = -1; skLastTap.tog = now; skSegToggle(d.i); return; }
     SKD.seg = d.i; SKD.segT = d.t; SKD.sel = -1; skChanged(); return;
   }
@@ -2262,7 +2255,7 @@ function sketchTap(e) {
   const last = SKD.pts[SKD.pts.length - 1]; const { q } = skSnap(e, q0, -1, last?.p);
   if (last && skOpt.mode === 'line') delete last.o;   // Retta: dall'ultimo punto si parte dritti
   SKD.pts.push(skOpt.mode === 'spline' ? { p: q, a: 1 } : { p: q }); SKD.sel = -1;
-  skLastAdd = { t: Date.now(), x: e.clientX, y: e.clientY, n: SKD.pts.length }; skChanged();
+  skChanged();
 }
 
 /* comandi del pannello */
@@ -2512,7 +2505,7 @@ function renderSketchPanel(el) {
    <div class="row" style="margin-top:6px">${sel.a || sel.i || sel.o ? '<button class="btn sm" data-skact="corner">Spigolo vivo</button>' : ''}${sel.a ? '' : `<button class="btn sm" data-skact="smooth">${sel.i || sel.o ? 'Maniglie automatiche' : 'Rendi curvo'}</button>`}<button class="btn sm red" data-skact="delpt">Elimina punto</button></div></div>` : ''}
   ${SKD.seg >= 0 && SKD.seg < skSegN() ? (() => { const i = SKD.seg, A = SKD.pts[i].p, B = SKD.pts[(i + 1) % N].p, cv = skSegCurved(i); return `<div class="card"><b>Lato ${i + 1}–${(i + 1) % N + 1} · ${cv ? 'curvo' : 'dritto, ' + fmt(len2(sub2(B, A))) + ' mm'}</b>
    <div class="row" style="margin-top:6px">${cv ? '<button class="btn sm" data-skact="segstraight">Raddrizza</button><button class="btn sm" data-skact="segflip">Inverti curva</button>' : '<button class="btn sm" data-skact="segbow">Curva</button>'}<button class="btn sm" data-skact="segmid">Dividi a metà</button><button class="btn sm" data-skact="segpt">Punto qui</button></div>
-   <p class="hint" style="margin:6px 0 0">Doppio clic sul lato = curva ↔ dritto. Trascina le maniglie per regolare la curva.</p></div>`; })() : ''}
+   <p class="hint" style="margin:6px 0 0">Doppio clic sul lato = curva ↔ dritto. Premi sulla curva e trascina per regolarla (non servono le maniglie).</p></div>`; })() : ''}
   ${sel && !(sel.a || sel.i || sel.o) && N > 2 && (SKD.closed || (SKD.sel > 0 && SKD.sel < N - 1)) ? `<div class="card"><b>Angolo ${SKD.sel + 1}</b><div class="grid3">${fld('Raggio mm', 'skFR', skOpt.fr ?? 2)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="fillet">Raccorda</button></div><div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="chamfer">Smussa</button></div></div></div>` : ''}
   ${N > 1 ? `<h4>Contorno attivo</h4><div class="row"><button class="btn sm" data-skact="lp-mx" title="Specchia a sinistra/destra">Specchia ↔</button><button class="btn sm" data-skact="lp-my" title="Specchia sopra/sotto">Specchia ↕</button><button class="btn sm" data-skact="lp-rot">Ruota 90°</button><button class="btn sm" data-skact="lp-center" title="Al centro della faccia">Centra</button>${SKD.closed ? '<button class="btn sm" data-skact="lp-dup">Duplica</button>' : ''}</div>` : ''}
   <h4>Forme (centrate su X, Y)</h4>
