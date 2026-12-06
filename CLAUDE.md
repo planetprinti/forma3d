@@ -17,7 +17,7 @@ Ogni corpo: `{ id, name, type, p:{parametri}, pos:[x,y,z] (centro), rot:[gradi X
 
 - Unità mm, **Z in alto**, piatto di stampa z = 0.
 - `type`: box, cylinder, tube, sphere, cone, prism, wedge, torus, extrude (`pts` = poligono antiorario relativo a pos), mesh (STL importato, geometria in `meshStore[mid]`, salvata solo nel record della scrivania in IndexedDB, non in localStorage).
-- `hole: true` = sottrae materiale. Senza `g` toglie da ogni parte che attraversa, con `g` solo dal proprio pezzo.
+- `hole: true` = sottrae materiale. Senza `g` toglie da ogni parte che attraversa, con `g` solo dal proprio pezzo. Se un foro con `g` non tocca più nessun corpo del suo pezzo (o il pezzo non ha corpi), `holeScope` lo tratta come senza `g` (usato da `partHoles`); nell'ispettore del foro c'è «Fora tutti i corpi che attraversa» (`holeall` → `unjoin`).
 - `g` = id pezzo: corpi con lo stesso `g` sono uniti e si muovono insieme. **I corpi devono restare separati salvo richiesta esplicita** (Aggiungi al pezzo).
 - `cut: true` = taglio nascosto creato da Dividi.
 - `isx: "<chiave>"` (solido in un pezzo) = corpo di intersezione: il pezzo è (unione dei corpi normali) ∩ (unione dei corpi con la stessa chiave) ∩ … − fori. Disegnato in viola trasparente. `partGeo(mem, hs, ev)` calcola un pezzo (Manifold `mfBool(adds, subs, ints)`, ripiego three-bvh-csg).

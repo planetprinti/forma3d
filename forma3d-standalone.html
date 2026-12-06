@@ -1344,7 +1344,12 @@ function partGeo(mem, hs, ev) {
   if (!geo) geo = mergeGeos(base.map(bakedGeo));
   return { geo, bad };
 }
-function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => (h.g ? h.g === k : true) && boxOfNode(h).intersectsBox(pb)); }
+/* un foro di un pezzo fora solo quel pezzo; se non tocca più nessun corpo del suo pezzo (spostato altrove) fora quelli che attraversa */
+function holeScope(h) {
+  if (!h.g) return null; const own = S.nodes.filter(x => !x.hole && x.g === h.g && !x.cut); if (!own.length) return null;
+  const hb = boxOfNode(h); return own.some(x => boxOfNode(x).intersectsBox(hb)) ? h.g : null;
+}
+function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => { if (!boxOfNode(h).intersectsBox(pb)) return false; const sc = holeScope(h); return sc ? sc === k : true; }); }
 const partKey = (mem, hs, ev) => (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
 function partEntry(mem, hs, ev) {
   const key = partKey(mem, hs, ev); let e = partCache.get(key);
@@ -1518,6 +1523,7 @@ function renderInspector() {
   <h4>Rotazione (gradi)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'rot.' + i, n.rot[i], 15)).join('')}</div>
   <div class="fld" style="margin-top:10px"><label>Nome</label><input data-k="name" value="${esc(n.name)}" style="font-size:16px"></div>
   <label class="chk"><input type="checkbox" data-k="hole" ${n.hole ? 'checked' : ''}> Foro (viene sottratto dal pezzo)</label>
+  ${n.hole && holeScope(n) ? (() => { const others = S.nodes.filter(x => !x.hole && !x.cut && x.g !== n.g && boxOfNode(x).intersectsBox(boxOfNode(n))); return `<div class="card"${others.length ? ' style="border-color:#f59e0b"' : ''}><div style="font-size:12.5px">Fa parte di un pezzo: fora <b>solo quel pezzo</b>${others.length ? `, non ${others.slice(0, 3).map(x => '«' + esc(x.name) + '»').join(', ')} che attraversa` : ''}.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-act="holeall">Fora tutti i corpi che attraversa</button></div></div>`; })() : ''}
   ${n.g || n.isx ? `<label class="chk"><input type="checkbox" data-k="isx" ${n.isx ? 'checked' : ''}> Interseca (del pezzo resta solo la parte dentro questo corpo)</label>` : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
@@ -2126,6 +2132,7 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'editsk') { S.skEditReq = n.id; setTool('sketch'); }
   else if (a === 'wall') openWall();
   else if (a === 'unjoin') commit(() => { unjoin(n); S.level = 'body'; });
+  else if (a === 'holeall') { commit(() => { unjoin(n); S.level = 'body'; }); toast('Ora il foro toglie materiale da tutti i corpi che attraversa'); }
   else if (a === 'separate') separateSel();
   else if (a === 'dup') duplicateSel();
   else if (a === 'mir-x' || a === 'mir-y') { const m = mirrorCopy(n, a.slice(-1)); commit(() => S.nodes.push(m)); }
