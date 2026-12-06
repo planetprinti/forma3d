@@ -1788,7 +1788,8 @@ const SK_MATS = {
   path: new THREE.LineBasicMaterial({ color: 0x2f6bff, depthTest: false }), loop: new THREE.LineBasicMaterial({ color: 0x5b7fd0, depthTest: false, transparent: true, opacity: .8 }), handle: new THREE.LineBasicMaterial({ color: 0x8fb0ff, depthTest: false }),
   rubber: new THREE.LineDashedMaterial({ color: 0x2f6bff, depthTest: false, dashSize: 1.5, gapSize: 1 }), hdot: new THREE.MeshBasicMaterial({ color: 0x8fb0ff, depthTest: false }),
   add: new THREE.MeshBasicMaterial({ color: 0x2f6bff, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }),
-  cut: new THREE.MeshBasicMaterial({ color: 0xe5484d, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide })
+  cut: new THREE.MeshBasicMaterial({ color: 0xe5484d, transparent: true, opacity: .22, depthWrite: false, side: THREE.DoubleSide }),
+  cross: new THREE.MeshBasicMaterial({ color: 0xe5484d, depthTest: false })
 };
 
 /* geometria del profilo */
@@ -1827,8 +1828,21 @@ const inPoly2 = (q, P) => { let c = false; for (let i = 0, j = P.length - 1; i <
 function skItems() {
   const it = [...SKD.loops, { pts: SKD.pts, closed: SKD.closed, act: true }].filter(L => L.pts.length >= 3)
     .map(L => ({ L, P: skPoly(true, L.pts, L.closed) })).filter(a => (a.A = Math.abs(polyArea(a.P))) > 0.01);
-  it.forEach(a => { const cont = it.filter(b => b !== a && b.A > a.A && a.P.every(q => inPoly2(q, b.P))).sort((x, y) => x.A - y.A); a.depth = cont.length; a.par = cont[0] || null; });
-  return it;
+  return skNest(it);
+}
+function skNest(it) { it.forEach(a => { const cont = it.filter(b => b !== a && b.A > a.A && a.P.every(q => inPoly2(q, b.P))).sort((x, y) => x.A - y.A); a.depth = cont.length; a.par = cont[0] || null; }); return it; }
+function crossPts(P, max = 24) {   // punti in cui un contorno chiuso si incrocia
+  const N = P.length, out = [];
+  for (let i = 0; i < N && out.length < max; i++) for (let j = i + 2; j < N; j++) { if (i === 0 && j === N - 1) continue;
+    const a = P[i], b = P[(i + 1) % N], c = P[j], d = P[(j + 1) % N]; if (!segCross(a, b, c, d)) continue;
+    const r = sub2(b, a), q = sub2(d, c), den = r[0] * q[1] - r[1] * q[0]; if (Math.abs(den) < 1e-12) continue; const t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den; out.push([a[0] + r[0] * t, a[1] + r[1] * t]); }
+  return out;
+}
+/* un contorno che si incrocia diventa più parti semplici (Manifold, regola nonzero); null se Manifold non c'è */
+function untangle(P) {
+  if (!MF) return null; let cs;
+  try { cs = new MF.CrossSection([P], 'NonZero'); return cs.toPolygons().map(q => q.map(v => [r2(v[0]), r2(v[1])])).filter(q => q.length > 2 && Math.abs(polyArea(q)) > 0.01); }
+  catch (e) { return null; } finally { cs?.delete(); }
 }
 const polyLen = (P, closed) => P.reduce((s, q, i) => i < P.length - 1 || closed ? s + len2(sub2(P[(i + 1) % P.length], q)) : s, 0);
 
@@ -1885,7 +1899,7 @@ function lookAtPlane() {   // vista perpendicolare al piano; su una faccia la in
   camera.position.copy(SK.o).add(SK.n.clone().add(V3(0, -0.002, 0.002)).normalize().multiplyScalar(d)); orbit.update();
 }
 function endSketch() {
-  const ed = SKD.edit; SKD.pts = []; SKD.edit = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; skDrag = null; SK = GROUND; labels.sk = null;
+  const ed = SKD.edit; SKD.pts = []; SKD.edit = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; canvas.style.cursor = ''; skDrag = null; SK = GROUND; labels.sk = null;
   $('#sketchbar').classList.remove('on'); document.body.classList.remove('sketching'); clearGroup(skGroup); clearGroup(skHover); invalidate();
   if (ed) setTimeout(() => changed());   // rimostra il corpo nascosto durante la modifica
 }
@@ -1935,6 +1949,7 @@ function drawSketch() {
   });
   // area racchiusa (piatta): il solido nasce solo con «Crea solido 3D»; i contorni dentro un altro sono fori
   const its = skItems(), cut = skOpt.op === 'cut';
+  its.forEach(a => crossPts(a.P).forEach(c => skGroup.add(marker(skW(c[0], c[1], 0.3), rr * 1.1, SK_MATS.cross, 999))));   // incroci in rosso
   its.filter(a => a.depth % 2 === 0).forEach(a => {
     const sh = shapeFromPts(polyArea(a.P) < 0 ? a.P.slice().reverse() : a.P);   // esterno antiorario, fori orari
     if (!cut) its.filter(b => b.par === a).forEach(b => { const h = new THREE.Path(); (polyArea(b.P) > 0 ? b.P.slice().reverse() : b.P).forEach((p, i) => i ? h.lineTo(p[0], p[1]) : h.moveTo(p[0], p[1])); h.closePath(); sh.holes.push(h); });
@@ -2044,6 +2059,8 @@ function skNearSeg(e) {
   return best;
 }
 /* lati del contorno: curva ↔ dritto, dividi; angoli: raccordo/smusso; contorno: specchia, ruota, duplica, centra */
+const skSmoothPt = q => { if (q.a) return true; if (!q.i || !q.o) return false; const a = len2(q.i), b = len2(q.o); return a > 1e-6 && b > 1e-6 && (q.i[0] * q.o[0] + q.i[1] * q.o[1]) / (a * b) < -0.995; };
+let skLastAdd = null;   // ultimo punto aggiunto col clic (per riconoscere il doppio clic su un lato)
 const skSegN = () => SKD.closed ? SKD.pts.length : SKD.pts.length - 1;
 const skSegCurved = i => { const N = SKD.pts.length, A = SKD.pts[i], B = SKD.pts[(i + 1) % N]; return !!(A.a || B.a || A.o || B.i); };
 function skBow(i, sag = 0.25) {   // lato dritto → arco (verso l'esterno del contorno)
@@ -2103,11 +2120,24 @@ function skPointerDown(e) {
   if (SKD.cal || SKD.pick || SKD.trace || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
   if (Date.now() - skLastTap.tog < 450) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
-  const h = skHit(e), at = { x: e.clientX, y: e.clientY, moved: false };
+  const at = { x: e.clientX, y: e.clientY, moved: false }, drawing = !SKD.closed && SKD.pts.length > 0;
+  // mentre si traccia un contorno aperto: doppio clic su un suo lato = curva (il punto messo dal primo clic si toglie)
+  if (drawing && skLastAdd && Date.now() - skLastAdd.t < 420 && Math.hypot(e.clientX - skLastAdd.x, e.clientY - skLastAdd.y) < 7 && SKD.pts.length === skLastAdd.n) {
+    const o = JSON.parse(SKD.hist[SKD.hist.length - 1]), cur = SKD.pts; SKD.pts = o.pts; const sg = SKD.pts.length > 1 && !SKD.closed && skNearSeg(e); skLastAdd = null; skDrag = { kind: 'none', ...at };
+    if (!sg) { SKD.pts = cur; return true; }   // doppio clic nel vuoto: il secondo clic non aggiunge un punto doppio
+    SKD.hist.pop(); SKD.closed = o.closed; SKD.loops = o.loops || []; skLastTap.tog = Date.now(); skSegToggle(sg.i); return true;
+  }
+  const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, ...at, snap: skState() }; return true; }
-  const lh = skLoopHit(e);   // un altro contorno: diventa quello attivo (e si può trascinare)
-  if (lh) { const snap = skState(); skActivate(lh.k); SKD.sel = -1; skChanged(); if (lh.i >= 0) { skDrag = { kind: 'p', i: lh.i, ...at, snap }; return true; } }
-  if (SKD.pts.length > 1) { const sg = skNearSeg(e); if (sg) { skDrag = { kind: 'seg', i: sg.i, t: sg.t, q0, ...at, orig: JSON.stringify(SKD.pts), snap: skState() }; return true; } }
+  if (!drawing) {   // un altro contorno: diventa quello attivo (non mentre se ne traccia uno: il clic aggiunge un punto)
+    const lh = skLoopHit(e);
+    if (lh) { const snap = skState(); skActivate(lh.k); SKD.sel = -1; skChanged(); if (lh.i >= 0) { skDrag = { kind: 'p', i: lh.i, ...at, snap }; return true; } }
+  }
+  if (SKD.closed && SKD.pts.length > 1) { const sg = skNearSeg(e); if (sg) {   // lato: curvo = si piega trascinandolo; dritto (o Alt) = sposta il contorno
+    const snap = skState();
+    if (skSegCurved(sg.i) && !e.altKey) { skAuto(); const N = SKD.pts.length, A = SKD.pts[sg.i], B = SKD.pts[(sg.i + 1) % N];
+      skDrag = { kind: 'bend', i: sg.i, t: Math.max(0.15, Math.min(0.85, sg.t)), q0, ...at, snap, ao: A.o ? [...A.o] : [0, 0], bi: B.i ? [...B.i] : [0, 0], sa: skSmoothPt(A), sb: skSmoothPt(B) }; return true; }
+    skDrag = { kind: 'seg', i: sg.i, t: sg.t, q0, ...at, orig: JSON.stringify(SKD.pts), snap }; return true; } }
   if (SHAPES[skOpt.mode]) { skDrag = { kind: 'shape', a: skSnap(e, q0).q, ...at }; return true; }
   if (skOpt.mode === 'curve' && (!SKD.closed || !SKD.edit)) {
     skPush(); if (SKD.closed) skNewLoop(); const last = SKD.pts[SKD.pts.length - 1]; const { q } = skSnap(e, q0, -1, last?.p);
@@ -2138,6 +2168,14 @@ function skPointerMove(e) {
       const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(skPoly(true, r.pts, true).map(p => skW(p[0], p[1], 0.15))), SK_MATS.rubber); l.computeLineDistances(); l.renderOrder = 998; skHover.add(l);
       const c = r.c; labels.sk = { at: skW(c[0], c[1]), text: r.text }; invalidate(); return;
     }
+    if (skDrag.kind === 'bend') {    // piega il lato curvo: il punto preso segue il mouse (maniglie spostate al minimo)
+      const d = skDrag, N = SKD.pts.length, A = SKD.pts[d.i], B = SKD.pts[(d.i + 1) % N], t = d.t, c1 = 3 * (1 - t) * (1 - t) * t, c2 = 3 * (1 - t) * t * t, den = c1 * c1 + c2 * c2, m = sub2(q0, d.q0);
+      delete A.a; delete B.a;
+      A.o = [r2(d.ao[0] + m[0] * c1 / den), r2(d.ao[1] + m[1] * c1 / den)]; B.i = [r2(d.bi[0] + m[0] * c2 / den), r2(d.bi[1] + m[1] * c2 / den)];
+      const keep = (P, h, other) => { const l = len2(P[other] || [0, 0]), u = len2(P[h]); if (l > 1e-6 && u > 1e-6) P[other] = [r2(-P[h][0] / u * l), r2(-P[h][1] / u * l)]; };
+      if (d.sa) keep(A, 'o', 'i'); if (d.sb) keep(B, 'i', 'o');   // i punti lisci restano lisci
+      drawSketch(); labels.sk = { at: skW(q0[0], q0[1]), text: 'Piega il lato · Alt+trascina = sposta il contorno' }; return;
+    }
     if (skDrag.kind === 'seg') {     // trascina il contorno intero
       let d = sub2(q0, skDrag.q0); if (S.snap) d = d.map(v => Math.round(v / S.snap) * S.snap);
       SKD.pts = JSON.parse(skDrag.orig).map(q => ({ ...q, p: add2(q.p, d).map(r2) })); drawSketch();
@@ -2157,6 +2195,9 @@ function skPointerMove(e) {
     return;
   }
   // linea elastica dall'ultimo punto al puntatore
+  if (e.pointerType === 'mouse' && !e.buttons && SKD.closed && SKD.pts.length > 1) {   // cursore: mano sui lati curvi (si piegano), frecce sui dritti (spostano)
+    const sg = skNearSeg(e), c = sg ? (skSegCurved(sg.i) && !e.altKey ? 'grab' : 'move') : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c;
+  }
   if (e.pointerType !== 'mouse' || e.buttons || SKD.closed || SKD.pick || !SKD.pts.length) { if (skHover.children.length || labels.sk) { clearGroup(skHover); labels.sk = null; invalidate(); } return; }
   const last = SKD.pts[SKD.pts.length - 1], { q, snapped } = skSnap(e, q0, -1, last.p);
   clearGroup(skHover);
@@ -2178,6 +2219,8 @@ function skPointerUp(e) {
     if (!r || r.w < 0.2 || r.h < 0.2) { skChanged(); return; }
     skAddLoop(r.pts); return;
   }
+  if (d.kind === 'bend' && d.moved) { SKD.seg = d.i; skChanged(); return; }
+  if (d.kind === 'bend') d.kind = 'seg';
   if (d.kind === 'seg') {   // clic su un lato = lo sceglie; doppio clic = curva ↔ dritto
     if (d.moved) { skChanged(); return; }
     const now = Date.now(), dbl = skLastTap.seg === d.i && now - skLastTap.t < 420; skLastTap = { i: -1, t: now, seg: d.i };
@@ -2209,7 +2252,8 @@ function sketchTap(e) {
   skPush(); if (SKD.closed) skNewLoop();   // contorno chiuso: il clic nel vuoto ne comincia un altro
   const last = SKD.pts[SKD.pts.length - 1]; const { q } = skSnap(e, q0, -1, last?.p);
   if (last && skOpt.mode === 'line') delete last.o;   // Retta: dall'ultimo punto si parte dritti
-  SKD.pts.push(skOpt.mode === 'spline' ? { p: q, a: 1 } : { p: q }); SKD.sel = -1; skChanged();
+  SKD.pts.push(skOpt.mode === 'spline' ? { p: q, a: 1 } : { p: q }); SKD.sel = -1;
+  skLastAdd = { t: Date.now(), x: e.clientX, y: e.clientY, n: SKD.pts.length }; skChanged();
 }
 
 /* comandi del pannello */
@@ -2380,24 +2424,32 @@ function autoTrace(seedQ, again = false) {
   if (!again) toast(`Contorno ricalcato: ${pts.length} punti. Correggilo trascinando i punti; Ctrl+Z per tornare indietro.`, 4500);
 }
 function finishSketch() {
-  const its = skItems();
+  let its = skItems(), nx = 0;
   if (!its.length) { toast(SKD.pts.length < 3 && !SKD.loops.length ? 'Servono almeno 3 punti (o una forma)' : 'Il contorno non racchiude un\'area'); return; }
+  const fixed = [];
   for (const a of its) {
     let P = a.P.map(q => q.map(r2)); a.P = P.filter((q, i) => len2(sub2(P[(i + 1) % P.length], q)) > 0.005);
-    if (a.P.length < 3 || Math.abs(polyArea(a.P)) < 0.01) { toast('Un contorno non racchiude un\'area'); return; }
-    if (selfCross(a.P)) { if (!a.L.act) { skActivate(SKD.loops.indexOf(a.L)); skChanged(); } toast(its.length > 1 ? 'Il contorno evidenziato si incrocia: sposta i punti o le maniglie' : 'Il contorno si incrocia: sposta i punti o le maniglie', 3500); return; }
+    if (a.P.length < 3 || Math.abs(polyArea(a.P)) < 0.01) continue;   // contorno senza area: si salta, gli altri si creano lo stesso
+    if (selfCross(a.P)) {   // si incrocia: diviso nelle sue parti (i lobi diventano corpi, gli occhielli fori)
+      const parts = untangle(a.P);
+      if (!parts || !parts.length) { if (!a.L.act) { skActivate(SKD.loops.indexOf(a.L)); skChanged(); } toast('Il contorno evidenziato si incrocia (punti rossi): sposta i punti o le maniglie', 4000); return; }
+      nx++; parts.forEach(q => fixed.push({ L: a.L, P: q, A: Math.abs(polyArea(q)), nosk: true }));
+    } else fixed.push(a);
   }
+  if (!fixed.length) { toast('Il contorno non racchiude un\'area'); return; }
+  its = skNest(fixed);
   const PL = SK;   // il piano va preso ora: setTool('select') chiude lo schizzo e lo riporta al piano di stampa
   const [z0, z1] = skSpan(), cut = skOpt.op === 'cut', host = node(SKD.host), ed = node(SKD.edit), join = skOpt.op === 'join' && host;
   const [h0, h1] = skSpan(false);   // i fori dentro un contorno sporgono un poco per un taglio pulito (non verso il pezzo a cui si uniscono)
   const holeSpan = join ? (Math.abs(h1) >= Math.abs(h0) ? [h0, h1 + 0.1] : [h0 - 0.1, h1]) : [h0 - 0.1, h1 + 0.1];
   const mk = (a, hole, [s0, s1]) => {
-    let P = a.P, sk = structuredClone(a.L.pts);
+    let P = a.P, sk = a.nosk ? null : structuredClone(a.L.pts);
     if (polyArea(P) < 0) {   // profilo sempre antiorario: inverto anche lo schizzo (le maniglie si scambiano)
-      P = P.slice().reverse(); sk = sk.reverse().map(q => { const o = { p: q.p }; if (q.a) o.a = 1; if (q.o) o.i = q.o; if (q.i) o.o = q.i; return o; });
+      P = P.slice().reverse(); sk = sk && sk.reverse().map(q => { const o = { p: q.p }; if (q.a) o.a = 1; if (q.o) o.i = q.o; if (q.i) o.o = q.i; return o; });
     }
     const xs = P.map(p => p[0]), ys = P.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const data = { type: 'extrude', p: { h: r2(s1 - s0) }, pts: P.map(p => [r2(p[0] - cx), r2(p[1] - cy)]), sk: sk.map(q => ({ ...q, p: [r2(q.p[0] - cx), r2(q.p[1] - cy)] })), hole };
+    const data = { type: 'extrude', p: { h: r2(s1 - s0) }, pts: P.map(p => [r2(p[0] - cx), r2(p[1] - cy)]), hole };
+    if (sk) data.sk = sk.map(q => ({ ...q, p: [r2(q.p[0] - cx), r2(q.p[1] - cy)] }));
     return { data, M4: new THREE.Matrix4().makeBasis(PL.u, PL.v, PL.n).setPosition(PL.o.clone().addScaledVector(PL.u, cx).addScaledVector(PL.v, cy).addScaledVector(PL.n, (s0 + s1) / 2)) };
   };
   setTool('select');
@@ -2406,7 +2458,7 @@ function finishSketch() {
     if (ed) {
       const { data, M4 } = mk(its.find(a => a.L.act) || its[0], cut, [z0, z1]);
       if (ed.pts.length !== data.pts.length) delete ed.mods;   // stessi vertici: i raccordi restano validi
-      Object.assign(ed, data); setFromMatrix(ed, M4); made.push(ed);
+      Object.assign(ed, data); if (!data.sk) delete ed.sk; setFromMatrix(ed, M4); made.push(ed);
     } else {
       let k = S.nodes.filter(x => x.type === 'extrude').length;
       const add = (a, hole, span, name) => { const { data, M4 } = mk(a, hole, span); const n = { id: uid(), name, pos: [0, 0, 0], rot: [0, 0, 0], color: host && !host.hole ? host.color : COLORS[0], ...data }; setFromMatrix(n, M4); S.nodes.push(n); return n; };
@@ -2423,7 +2475,7 @@ function finishSketch() {
   });
   setView('iso');
   const what = made.length > 1 ? `${made.length} ${cut ? 'scassi' : 'solidi'} creati` : null, hs = nh ? ` con ${nh} ${nh === 1 ? 'foro' : 'fori'}` : '';
-  toast(ed ? 'Schizzo aggiornato' : (what || (host ? (cut ? `Scavato ${fmt(skOpt.h)} mm in «${host.name}»` : join ? `Aggiunto a «${host.name}»` : `Solido creato su «${host.name}» (corpo separato)`) : `Solido creato: ${fmt(z1 - z0)} mm`)) + hs + (skipped ? ' · i contorni interni non servono nello scasso' : ''), 3500);
+  toast(ed ? 'Schizzo aggiornato' : (what || (host ? (cut ? `Scavato ${fmt(skOpt.h)} mm in «${host.name}»` : join ? `Aggiunto a «${host.name}»` : `Solido creato su «${host.name}» (corpo separato)`) : `Solido creato: ${fmt(z1 - z0)} mm`)) + hs + (skipped ? ' · i contorni interni non servono nello scasso' : '') + (nx ? ' · un contorno si incrociava ed è stato diviso nelle sue parti' : ''), 3500);
 }
 
 /* pannello nell'ispettore */
@@ -2460,7 +2512,7 @@ function renderSketchPanel(el) {
   <h4>Solido 3D</h4>
   <div class="grid2">${fld('Altezza mm', 'skH', skOpt.h)}<div class="fld"><label>Direzione</label>${segBtns('dir', [['out', 'Fuori'], ['in', 'Dentro'], ['sym', '↕']])}</div></div>
   <div class="fld" style="margin-top:8px"><label>Operazione</label>${segBtns('op', [['new', 'Nuovo corpo'], ['cut', 'Foro / scasso'], ...SKD.host ? [['join', 'Unisci al pezzo']] : []])}</div>
-  <p class="hint">${P ? `Contorno attivo: ${N} punti · perimetro ${fmt(polyLen(P, true))} mm · area ${fmt(Math.abs(polyArea(P)) / 100)} cm²${SKD.closed ? '' : ' · verrà chiuso automaticamente'}` : 'Disegna almeno 3 punti o inserisci una forma.'}${its.length > 1 ? ` · ${its.length} contorni: ${its.length - nh} ${its.length - nh === 1 ? 'solido' : 'solidi'}${nh ? `, ${nh} ${nh === 1 ? 'foro' : 'fori'}${skOpt.op === 'cut' ? ' (ignorati nello scasso)' : ''}` : ''}` : ''}</p>
+  <p class="hint">${P ? `Contorno attivo: ${N} punti · perimetro ${fmt(polyLen(P, true))} mm · area ${fmt(Math.abs(polyArea(P)) / 100)} cm²${SKD.closed ? '' : ' · verrà chiuso automaticamente'}${selfCross(P) ? ' · <b style="color:#e5484d">si incrocia (punti rossi): verrà diviso nelle sue parti</b>' : ''}` : 'Disegna almeno 3 punti o inserisci una forma.'}${its.length > 1 ? ` · ${its.length} contorni: ${its.length - nh} ${its.length - nh === 1 ? 'solido' : 'solidi'}${nh ? `, ${nh} ${nh === 1 ? 'foro' : 'fori'}${skOpt.op === 'cut' ? ' (ignorati nello scasso)' : ''}` : ''}` : ''}</p>
   <div class="row" style="margin-top:8px"><button class="btn pri" data-skact="finish" style="flex:1" ${its.length ? '' : 'disabled'}>${SKD.edit ? 'Aggiorna solido' : 'Crea solido 3D'}</button><button class="btn" data-skact="undo">Annulla</button></div>`;
 }
 function skSetMode(m) { skOpt.mode = m; if (SHAPES[m]) skOpt.shape = m; saveSkOpt(); clearGroup(skHover); labels.sk = null; skChanged(); }
