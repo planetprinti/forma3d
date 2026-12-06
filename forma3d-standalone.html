@@ -338,7 +338,7 @@ button{cursor:pointer}
   <li><b>Ruota la vista</b> trascinando con un dito, <b>sposta/zoom</b> con due dita (mouse: tasto destro e rotella).</li>
   <li><b>Col mouse</b>: <b>clic</b> = corpo intero · <b>Ctrl+clic</b> = faccia (di nuovo Ctrl+clic sulla stessa = tutte le facce laterali) · passando sopra uno <b>spigolo</b> si illumina, clic per selezionarlo, Ctrl o Maiusc+clic per aggiungerne altri.</li>
   <li><b>Col dito</b>: tocca = corpo, tocca ancora = faccia, poi facce laterali. Per gli spigoli attiva «Spigoli» nella barra.</li>
-  <li><b>Schizzo</b>: premi lo strumento Schizzo e scegli dove disegnare: clic su una faccia piana di un oggetto (si illumina passandoci sopra), sul piano di stampa o su un piano base (XY, XZ, YZ) nel pannello. La vista si avvicina alla faccia e le forme proposte sono più piccole della faccia. Se avevi già scelto una faccia piana (Ctrl+clic) si parte subito da lì; «Cambia faccia…» o Ctrl+clic la cambiano. Mentre disegni vedi solo l'area piatta: il solido nasce solo con «Crea solido 3D». <b>Retta</b> (L): clic per aggiungere punti. <b>Curva</b> (B): clic e trascina per una curva di Bézier. Trascina punti e maniglie per correggerli (Alt = maniglie indipendenti), Maiusc blocca gli angoli a 15°, tocca il primo punto per chiudere. Clic su un lato lo sceglie (Curva, Raddrizza, Inverti curva, Dividi a metà, Punto qui); <b>doppio clic su un lato</b> = dritto ↔ curvo. Un lato curvo si piega trascinandolo direttamente (senza maniglie); trascinando un lato dritto, o con Alt, si sposta tutto il contorno. Mentre tracci un contorno aperto ogni clic aggiunge un punto (anche vicino ad altre figure); i punti in cui un contorno si incrocia sono in rosso e alla creazione il contorno viene diviso nelle sue parti. Con un angolo scelto: Raccorda o Smussa col raggio voluto. Contorno attivo: Specchia ↔/↕, Ruota 90°, Centra, Duplica. Nell'ispettore: punti con coordinate o lunghezza e angolo, forme (rettangolo, cerchio, poligono, asola), altezza, direzione (fuori, dentro, simmetrica) e operazione (nuovo corpo, foro, unisci al pezzo). «Crea solido 3D» (Invio) lo estrude; poi «Modifica schizzo» lo riapre.</li>
+  <li><b>Schizzo</b>: premi lo strumento Schizzo e scegli dove disegnare: clic su una faccia piana di un oggetto (si illumina passandoci sopra), sul piano di stampa o su un piano base (XY, XZ, YZ) nel pannello. La vista si avvicina alla faccia e le forme proposte sono più piccole della faccia. Se avevi già scelto una faccia piana (Ctrl+clic) si parte subito da lì; «Cambia faccia…» o Ctrl+clic la cambiano. Mentre disegni vedi solo l'area piatta: il solido nasce solo con «Crea solido 3D». <b>Retta</b> (L): clic per aggiungere punti. <b>Curva</b> (B): clic e trascina per una curva di Bézier. Trascina punti e maniglie per correggerli (Alt = maniglie indipendenti), Maiusc blocca gli angoli a 15°, tocca il primo punto per chiudere. Clic su un lato lo sceglie (Curva, Raddrizza, Inverti curva, Dividi a metà, Punto qui); <b>doppio clic su un lato</b> = dritto ↔ curvo. «Foro / scasso» su una faccia scava solo il pezzo di quella faccia. Se un corpo finisce tutto dentro un foro, nella vista normale si vede in grigio con un avviso (in Struttura vedi il foro). Un lato curvo si piega trascinandolo direttamente (senza maniglie); trascinando un lato dritto, o con Alt, si sposta tutto il contorno. Mentre tracci un contorno aperto ogni clic aggiunge un punto (anche vicino ad altre figure); i punti in cui un contorno si incrocia sono in rosso e alla creazione il contorno viene diviso nelle sue parti. Con un angolo scelto: Raccorda o Smussa col raggio voluto. Contorno attivo: Specchia ↔/↕, Ruota 90°, Centra, Duplica. Nell'ispettore: punti con coordinate o lunghezza e angolo, forme (rettangolo, cerchio, poligono, asola), altezza, direzione (fuori, dentro, simmetrica) e operazione (nuovo corpo, foro, unisci al pezzo). «Crea solido 3D» (Invio) lo estrude; poi «Modifica schizzo» lo riapre.</li>
   <li><b>Selezione multipla</b>: <b>Alt+clic</b> aggiunge o toglie un oggetto dalla selezione. <b>Alt+trascina</b> (oppure lo strumento Riquadro, tasto A, comodo col dito) disegna un riquadro e seleziona tutti gli oggetti che tocca; con Maiusc li aggiunge a quelli già scelti. Ctrl+A seleziona tutto. Gli oggetti scelti si spostano insieme con le frecce, il gizmo o «Sposta di»; dall'ispettore puoi cambiare colore, renderli fori, duplicarli, eliminarli o unirli in un pezzo.</li>
   <li><b>Allinea</b> (con più oggetti selezionati): allinea a sinistra, al centro o a destra in X, davanti/centro/dietro in Y, sotto/centro/sopra in Z, rispetto all'ingombro della selezione o all'ultimo oggetto scelto (che resta fermo). <b>Distribuisci</b> mette lo stesso spazio fra tre o più oggetti.</li>
   <li><b>Più facce</b>: con una faccia selezionata, Ctrl+clic su altre facce (anche di oggetti diversi) le aggiunge; Ctrl+clic su una già scelta la toglie. Puoi spostarle tutte insieme (freccia o «Sposta di mm») e raccordarne o smussarne i bordi.</li>
@@ -1208,14 +1208,23 @@ const proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: fa
 let liveIds = null;   // durante un trascinamento i pezzi coinvolti si mostrano grezzi (il risultato arriva al rilascio)
 function bodyMat(n, lv) { return n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv); }
 function bodyEdges(n) { return new THREE.LineSegments(geoOf(n).edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat); }
+const eatenSeen = new Set(); let eatenIds = new Set();
+const eatenBy = n => { const k = n.g || n.id, mem = S.nodes.filter(x => !x.hole && (x.g || x.id) === k); return partHoles(k, mem, S.nodes.filter(x => x.hole)); };
+const eatenMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, transparent: true, opacity: .28, depthWrite: false, roughness: .6 });
 function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'proxy' per i corpi che rappresentano
-  const plan = new Map(); if (S.struct || S.xray || S.preview || !(MF || CSG)) return plan;   // con la trasparenza si vedono i corpi veri, anche quelli dentro altri
+  const plan = new Map(); eatenIds = new Set(); if (S.struct || S.xray || S.preview || !(MF || CSG)) return plan;   // con la trasparenza si vedono i corpi veri, anche quelli dentro altri
   const solids = S.nodes.filter(n => !n.hole), holes = S.nodes.filter(n => n.hole), ev = csgEval();
   const groups = new Map(); solids.forEach(n => { const k = n.g || n.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); });
   for (const [k, mem] of groups) {
     const hs = partHoles(k, mem, holes); if (!hs.length && !mem.some(x => x.isx) || mem.some(x => x.hid)) continue;
     if (liveIds && (mem.some(x => liveIds.has(x.id)) || hs.some(x => liveIds.has(x.id)))) continue;
     const e = partEntry(mem, hs, ev); if (!e || e.approx) continue;
+    if (e.vol < 1e-3) {   // il pezzo è tolto per intero dai fori: si mostra in trasparenza invece di sparire
+      mem.forEach(x => { plan.set(x.id, 'eaten'); eatenIds.add(x.id); });
+      const nw = mem.filter(x => !eatenSeen.has(x.id)); nw.forEach(x => eatenSeen.add(x.id));
+      if (nw.length) setTimeout(() => toast(`«${nw[0].name}» è tutto dentro ${hs.length === 1 ? 'il foro «' + hs[0].name + '»' : 'dei fori'}: nel pezzo finito non c'è (si vede in grigio). Sposta o elimina il foro.`, 6000), 0);
+      continue;
+    }
     e.disp ||= (() => { const g = creasedNormals(e.geo, 30); return { g, edges: featureEdges(g, 30) }; })();
     const lv = Math.max(...mem.map(selLevelOf)), m0 = mem.find(x => !x.isx) || mem[0];
     const m = new THREE.Mesh(e.disp.g, solidMat(m0.color || COLORS[0], lv)); m.castShadow = !S.xray; m.add(new THREE.LineSegments(e.disp.edges, edgeMat));
@@ -1230,8 +1239,8 @@ function sync() {
   for (const n of S.nodes) {
     if (n.hid) continue;
     const lv = selLevelOf(n); if ((n.cut && (!lv || res)) || (S.tool === 'sketch' && n.id === SKD.edit)) continue;
-    const { g } = geoOf(n), proxy = plan.get(n.id) && !((n.hole || n.isx) && (S.sel === n.id || S.msel.includes(n.id)));   // il foro scelto direttamente si vede in trasparenza
-    const ghost = n.hole || n.isx, m = new THREE.Mesh(g, proxy ? proxyMat : bodyMat(n, lv));
+    const eaten = plan.get(n.id) === 'eaten', { g } = geoOf(n), proxy = !eaten && plan.get(n.id) && !((n.hole || n.isx) && (S.sel === n.id || S.msel.includes(n.id)));   // il foro scelto direttamente si vede in trasparenza
+    const ghost = n.hole || n.isx || eaten, m = new THREE.Mesh(g, proxy ? proxyMat : eaten ? eatenMat : bodyMat(n, lv));
     m.position.set(...n.pos); m.quaternion.copy(quatOf(n)); m.userData.id = n.id; m.renderOrder = ghost ? 2 : 0;
     if (proxy) m.userData.proxy = true; else { m.castShadow = !ghost && !S.xray; m.add(bodyEdges(n)); }
     bodies.add(m); meshById[n.id] = m;
@@ -1498,7 +1507,7 @@ function renderInspector() {
     <p class="hint">${push ? 'Trascina la freccia blu. ' : ''}Ctrl+clic di nuovo (o tocca di nuovo) sulla stessa faccia per selezionare tutte le facce laterali. Tocca una forma nella barra per crearla appoggiata su questa faccia.</p></div>`;
   } else {
     const allE = geoOf(n).E.map(e => e.id);
-    ctx = `<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
+    ctx = `${eatenIds.has(n.id) ? `<div class="card" style="border-color:#e5484d"><b>Nel pezzo finito non c'è</b><div style="font-size:12.5px">È tutto dentro ${eatenBy(n).map(h => '«' + esc(h.name) + '»').join(', ') || 'un foro'}: il foro lo toglie per intero. Sposta il corpo o elimina il foro (lo vedi con «Struttura»).</div></div>` : ''}<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
     ${allE.length ? `<h4>Tutti gli spigoli del corpo</h4>${edgeTools('Misura mm', allE.join(','))}` : ''}`;
   }
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
@@ -2826,6 +2835,7 @@ function finishSketch() {
   if (!fixed.length) { toast('Il contorno non racchiude un\'area'); return; }
   its = skNest(fixed);
   const PL = SK;   // il piano va preso ora: setTool('select') chiude lo schizzo e lo riporta al piano di stampa
+  if (skOpt.op === 'cut' && SKD.host && !SKD.edit && skOpt.dir === 'out') skOpt.dir = 'in';   // uno scasso «fuori» dalla faccia non scaverebbe niente
   const [z0, z1] = skSpan(), cut = skOpt.op === 'cut', host = node(SKD.host), ed = node(SKD.edit), join = skOpt.op === 'join' && host;
   const [h0, h1] = skSpan(false);   // i fori dentro un contorno sporgono un poco per un taglio pulito (non verso il pezzo a cui si uniscono)
   const holeSpan = join ? (Math.abs(h1) >= Math.abs(h0) ? [h0, h1 + 0.1] : [h0 - 0.1, h1]) : [h0 - 0.1, h1 + 0.1];
@@ -2851,6 +2861,7 @@ function finishSketch() {
       const add = (a, hole, span, name) => { const { data, M4 } = mk(a, hole, span); const n = { id: uid(), name, pos: [0, 0, 0], rot: [0, 0, 0], color: host && !host.hole ? host.color : COLORS[0], ...data }; setFromMatrix(n, M4); S.nodes.push(n); return n; };
       for (const a of its.filter(x => x.depth % 2 === 0)) {
         const n = add(a, cut, [z0, z1], (cut ? 'Scasso ' : 'Schizzo ') + (++k)); made.push(n);
+        if (cut && host && !host.hole) n.g = host.g || (host.g = 'p' + uid().slice(1));   // lo scasso scava solo il pezzo su cui è disegnato
         const kids = its.filter(b => b.par === a);
         if (cut) { skipped += kids.length; continue; }
         const holes = kids.map(b => add(b, true, holeSpan, 'Foro ' + (++k))); nh += holes.length;
