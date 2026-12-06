@@ -849,7 +849,7 @@ function sync() {
     if (proxy) m.userData.proxy = true; else { m.castShadow = !ghost && !S.xray; m.add(bodyEdges(n)); }
     bodies.add(m); meshById[n.id] = m;
   }
-  bodies.visible = resGroup.visible = !S.preview; updateGizmos();
+  bodies.visible = resGroup.visible = !S.preview; syncHideBtn(); updateGizmos();
 }
 function rawify(ids) {   // inizio di un trascinamento (gizmo): i pezzi calcolati coinvolti tornano ai corpi grezzi
   liveIds = new Set(ids);
@@ -1494,7 +1494,13 @@ function renderCutPanel(el) {
   <p class="hint">Trascina il piano rosso col mouse (o col dito), oppure usa le frecce della tastiera: ogni pressione sposta di ${fmt(S.step)} mm, con Maiusc di ${fmt(S.step * 10)} mm. Un clic sul pezzo porta il taglio in quel punto. X, Y, Z cambiano l'orientamento.</p>`;
 }
 $('#tSplit').onclick = splitSel;
-$('#tHide').onclick = () => { if (S.sel) hideSel(); else showAll(); };
+/* pulsante accanto alla trasparenza: nasconde la selezione; ripremuto (con oggetti nascosti) li mostra di nuovo. Arancione = c'è qualcosa di nascosto */
+function hideToggle() { const sel = selIds().map(node).filter(x => x && !x.hid); if (sel.length) hideSel(); else if (S.nodes.some(x => x.hid)) showAll(); else toast('Seleziona prima l\'oggetto da nascondere'); }
+function syncHideBtn() {
+  const nh = S.nodes.filter(x => x.hid && !x.cut).length, b = $('#bHide'); b.classList.toggle('on', nh > 0);
+  b.title = nh ? `${nh} ${nh > 1 ? 'oggetti nascosti' : 'oggetto nascosto'}: clicca per mostrarli (Maiusc+Alt+H)${S.sel ? ' · con un oggetto selezionato lo nasconde' : ''}` : 'Nascondi l\'oggetto selezionato (Maiusc+H)';
+}
+$('#bHide').onclick = hideToggle;
 $('#mbOk').onclick = () => { if (S.cut) doCut(); };
 
 /* porta sul piano */

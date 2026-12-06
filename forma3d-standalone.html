@@ -39,7 +39,7 @@ button{cursor:pointer}
  <symbol id="i-sketch" viewBox="0 0 24 24"><path d="M4 18l4-11 7 3 5 8z"/><circle cx="4" cy="18" r="1.3"/><circle cx="8" cy="7" r="1.3"/><circle cx="15" cy="10" r="1.3"/><circle cx="20" cy="18" r="1.3"/></symbol>
  <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2"/></symbol>
  <symbol id="i-struct" viewBox="0 0 24 24"><path d="M4 8l8-4.5L20 8v8l-8 4.5L4 16z" stroke-dasharray="2.2 1.8"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5V9M12 15v5.5"/></symbol>
- <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-3.6 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M4 20L20 4"/></symbol>
+ <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 21L20 3" stroke-width="2.4"/></symbol>
  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
@@ -74,6 +74,7 @@ button{cursor:pointer}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;min-width:40px;padding:0 10px;border:1px solid transparent;border-radius:10px;background:transparent}
 .ib:hover{background:var(--acc2)}.ib:disabled{opacity:.35;pointer-events:none}
 .ib.on{background:var(--acc);color:#fff}
+#bHide.on{background:#f59e0b;color:#1b1b1b}   /* ci sono oggetti nascosti: arancione */
 .ib:focus-visible,.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .btn{height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:500;white-space:nowrap}
 .btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.red{color:var(--hole)}
@@ -204,7 +205,6 @@ button{cursor:pointer}
    <div class="sep"></div>
    <button class="ib" id="tBed" title="Porta sul piano: appoggia la selezione (o la faccia selezionata) sul piatto"><svg class="ic"><use href="#i-bed"/></svg></button>
    <button class="ib" id="tSplit" title="Dividi: scegli dove tagliare il corpo selezionato (trascina il piano o usa le frecce)"><svg class="ic"><use href="#i-cut"/></svg></button>
-   <button class="ib" id="tHide" title="Nascondi l'oggetto selezionato (Maiusc+H) · Maiusc+Alt+H mostra tutti"><svg class="ic"><use href="#i-eyeoff"/></svg></button>
    <button class="ib" id="tFix" title="Correggi imperfezioni: raddrizza e mette in squadra"><svg class="ic"><use href="#i-wand"/></svg></button>
   </nav>
   <div class="float stats" id="stats" aria-live="polite"></div>
@@ -215,6 +215,7 @@ button{cursor:pointer}
    <button class="ib" data-view="right" title="Vista destra">Dx</button>
    <button class="ib" data-view="fit" title="Inquadra tutto">⤢</button>
    <button class="ib" id="bXray" title="Trasparenza (raggi X, Maiusc+X): vedi gli oggetti nascosti dentro altri; clicca di nuovo nello stesso punto per scegliere quello sotto"><svg class="ic"><use href="#i-xray"/></svg></button>
+   <button class="ib" id="bHide" title="Nascondi l'oggetto selezionato (Maiusc+H)"><svg class="ic"><use href="#i-eyeoff"/></svg></button>
   </div>
   <aside class="float insp" id="insp"></aside>
   <div class="float pop" id="boolPop" role="menu" hidden></div>
@@ -354,7 +355,7 @@ button{cursor:pointer}
   <li><b>Serie circolare</b>: numero di copie, distanza dal centro del pezzo e angolo iniziale; con «Lascia il pezzo al centro» l'originale resta fermo e le copie gli girano intorno.</li>
   <li><b>Scrivania</b>: ogni progetto si salva da solo, con la sua anteprima. Dalla scrivania li vedi tutti, li apri, rinomini, duplichi o elimini. Sono conservati in questo browser: per un backup usa ☰ → Esporta progetto.</li>
   <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
-  <li><b>Nascondi</b> (occhio sbarrato, Maiusc+H): toglie dalla vista l'oggetto selezionato, che resta nel progetto e nell'esportazione. Nel pannello del progetto l'occhio accanto a ogni oggetto lo mostra o nasconde; «Mostra tutti» (Maiusc+Alt+H) li fa ricomparire.</li>
+  <li><b>Nascondi</b> (occhio sbarrato in alto, accanto alla trasparenza; Maiusc+H): toglie dalla vista l'oggetto selezionato, che resta nel progetto e nell'esportazione. Il pulsante diventa arancione finché c'è qualcosa di nascosto: ripremuto, mostra di nuovo gli oggetti. Nel pannello del progetto l'occhio accanto a ogni oggetto lo mostra o nasconde; «Mostra tutti» (Maiusc+Alt+H) li fa ricomparire.</li>
   <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato. Compare un piano rosso: trascinalo col mouse (o col dito), spostalo con le frecce (Maiusc = ×10) o clicca sul pezzo nel punto dove tagliare; X, Y, Z cambiano l'orientamento, la posizione esatta e la distanza tra le metà si scrivono nell'ispettore. Invio taglia, Esc annulla.</li>
   <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>
   <li><b>Corpi separati</b>: ogni oggetto resta un corpo a sé. Si uniscono solo se premi «Aggiungi al pezzo». Nell'anteprima ogni parte ha il suo colore; i fori tolgono materiale dai corpi che attraversano.</li>
@@ -1233,7 +1234,7 @@ function sync() {
     if (proxy) m.userData.proxy = true; else { m.castShadow = !ghost && !S.xray; m.add(bodyEdges(n)); }
     bodies.add(m); meshById[n.id] = m;
   }
-  bodies.visible = resGroup.visible = !S.preview; updateGizmos();
+  bodies.visible = resGroup.visible = !S.preview; syncHideBtn(); updateGizmos();
 }
 function rawify(ids) {   // inizio di un trascinamento (gizmo): i pezzi calcolati coinvolti tornano ai corpi grezzi
   liveIds = new Set(ids);
@@ -1878,7 +1879,13 @@ function renderCutPanel(el) {
   <p class="hint">Trascina il piano rosso col mouse (o col dito), oppure usa le frecce della tastiera: ogni pressione sposta di ${fmt(S.step)} mm, con Maiusc di ${fmt(S.step * 10)} mm. Un clic sul pezzo porta il taglio in quel punto. X, Y, Z cambiano l'orientamento.</p>`;
 }
 $('#tSplit').onclick = splitSel;
-$('#tHide').onclick = () => { if (S.sel) hideSel(); else showAll(); };
+/* pulsante accanto alla trasparenza: nasconde la selezione; ripremuto (con oggetti nascosti) li mostra di nuovo. Arancione = c'è qualcosa di nascosto */
+function hideToggle() { const sel = selIds().map(node).filter(x => x && !x.hid); if (sel.length) hideSel(); else if (S.nodes.some(x => x.hid)) showAll(); else toast('Seleziona prima l\'oggetto da nascondere'); }
+function syncHideBtn() {
+  const nh = S.nodes.filter(x => x.hid && !x.cut).length, b = $('#bHide'); b.classList.toggle('on', nh > 0);
+  b.title = nh ? `${nh} ${nh > 1 ? 'oggetti nascosti' : 'oggetto nascosto'}: clicca per mostrarli (Maiusc+Alt+H)${S.sel ? ' · con un oggetto selezionato lo nasconde' : ''}` : 'Nascondi l\'oggetto selezionato (Maiusc+H)';
+}
+$('#bHide').onclick = hideToggle;
 $('#mbOk').onclick = () => { if (S.cut) doCut(); };
 
 /* porta sul piano */
