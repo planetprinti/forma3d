@@ -2030,6 +2030,96 @@ async function loadRefImage(file) {
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.85);
   } finally { URL.revokeObjectURL(url); }
 }
+/* modifica della foto a parole con l'AI: l'AI guarda la foto e risponde con operazioni (ritaglio, rotazione, contrasto, sfondo…) che la pagina applica.
+   La scala resta la stessa (mm per pixel): ritagli e rotazioni aggiornano larghezza e centro della velina. */
+const imgOf = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+const REF_OPS = ['crop', 'rotate', 'flip', 'brightness', 'contrast', 'saturation', 'gamma', 'grayscale', 'invert', 'threshold', 'removeBg', 'keepColor', 'sharpen', 'blur', 'edges'];
+async function applyImgOps(R, ops) {
+  const im = await imgOf(R.img); let c = document.createElement('canvas'); c.width = im.width; c.height = im.height; let x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+  let w = R.w, cx = R.x, cy = R.y; const W0 = im.width;
+  const clamp = v => v < 0 ? 0 : v > 255 ? 255 : v, num = (v, d, a, b) => { v = +v; return isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
+  const rgb = v => Array.isArray(v) && v.length === 3 ? v.map(k => num(k, 255, 0, 255)) : null;
+  const pix = f => { const d = x.getImageData(0, 0, c.width, c.height), a = d.data; for (let i = 0; i < a.length; i += 4) f(a, i); x.putImageData(d, 0, 0); };
+  const conv = (k, div) => { const d = x.getImageData(0, 0, c.width, c.height), a = d.data, o = new Uint8ClampedArray(a), W = c.width, H = c.height;
+    for (let y = 1; y < H - 1; y++) for (let X = 1; X < W - 1; X++) for (let ch = 0; ch < 3; ch++) { let sum = 0, q = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) sum += k[q++] * a[((y + j) * W + X + i) * 4 + ch]; o[(y * W + X) * 4 + ch] = sum / div; }
+    d.data.set(o); x.putImageData(d, 0, 0); };
+  const bgAuto = () => { const d = x.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height, acc = [0, 0, 0]; let n = 0;   // colore medio del bordo
+    for (let i = 0; i < W; i += 4) for (const y of [0, H - 1]) { const k = (y * W + i) * 4; acc[0] += d[k]; acc[1] += d[k + 1]; acc[2] += d[k + 2]; n++; }
+    for (let j = 0; j < H; j += 4) for (const X of [0, W - 1]) { const k = (j * W + X) * 4; acc[0] += d[k]; acc[1] += d[k + 1]; acc[2] += d[k + 2]; n++; } return acc.map(v => v / n); };
+  const done = [];
+  for (const op of ops.slice(0, 12)) {
+    const t = op?.op; if (!REF_OPS.includes(t)) continue;
+    if (t === 'crop') {
+      const x0 = num(op.x, 0, 0, 1), y0 = num(op.y, 0, 0, 1), cw = num(op.w, 1, 0.02, 1 - x0), ch = num(op.h, 1, 0.02, 1 - y0);
+      const px = [x0 * c.width, y0 * c.height, cw * c.width, ch * c.height].map(Math.round); if (px[2] < 8 || px[3] < 8) continue;
+      const s = w / c.width, dx = (px[0] + px[2] / 2 - c.width / 2) * s, dy = -(px[1] + px[3] / 2 - c.height / 2) * s, a = R.rot * D2R;
+      cx += dx * Math.cos(a) - dy * Math.sin(a); cy += dx * Math.sin(a) + dy * Math.cos(a); w = w * px[2] / c.width;
+      const n = document.createElement('canvas'); n.width = px[2]; n.height = px[3]; n.getContext('2d').drawImage(c, px[0], px[1], px[2], px[3], 0, 0, px[2], px[3]); c = n; x = c.getContext('2d', { willReadFrequently: true });
+    } else if (t === 'rotate') {
+      const deg = num(op.deg, 0, -360, 360); if (!deg) continue; const a = deg * D2R, W = c.width, H = c.height, NW = Math.round(Math.abs(W * Math.cos(a)) + Math.abs(H * Math.sin(a))), NH = Math.round(Math.abs(W * Math.sin(a)) + Math.abs(H * Math.cos(a)));
+      const n = document.createElement('canvas'); n.width = NW; n.height = NH; const nx = n.getContext('2d'); nx.fillStyle = '#fff'; nx.fillRect(0, 0, NW, NH); nx.translate(NW / 2, NH / 2); nx.rotate(a); nx.drawImage(c, -W / 2, -H / 2);
+      w = w * NW / W; c = n; x = c.getContext('2d', { willReadFrequently: true });
+    } else if (t === 'flip') { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; const nx = n.getContext('2d'); if (op.dir === 'v') { nx.translate(0, c.height); nx.scale(1, -1); } else { nx.translate(c.width, 0); nx.scale(-1, 1); } nx.drawImage(c, 0, 0); c = n; x = c.getContext('2d', { willReadFrequently: true }); }
+    else if (t === 'brightness') { const v = num(op.v, 0, -100, 100) * 2.55; pix((a, i) => { a[i] = clamp(a[i] + v); a[i + 1] = clamp(a[i + 1] + v); a[i + 2] = clamp(a[i + 2] + v); }); }
+    else if (t === 'contrast') { const v = num(op.v, 0, -100, 100), f = (259 * (v * 2.55 + 255)) / (255 * (259 - v * 2.55)); pix((a, i) => { for (let k = 0; k < 3; k++) a[i + k] = clamp(f * (a[i + k] - 128) + 128); }); }
+    else if (t === 'saturation') { const v = 1 + num(op.v, 0, -100, 100) / 100; pix((a, i) => { const L = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; for (let k = 0; k < 3; k++) a[i + k] = clamp(L + (a[i + k] - L) * v); }); }
+    else if (t === 'gamma') { const g = num(op.v, 1, 0.2, 5), T = new Uint8Array(256).map((_, k) => clamp(255 * Math.pow(k / 255, 1 / g))); pix((a, i) => { a[i] = T[a[i]]; a[i + 1] = T[a[i + 1]]; a[i + 2] = T[a[i + 2]]; }); }
+    else if (t === 'grayscale') pix((a, i) => { const L = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; a[i] = a[i + 1] = a[i + 2] = L; });
+    else if (t === 'invert') pix((a, i) => { a[i] = 255 - a[i]; a[i + 1] = 255 - a[i + 1]; a[i + 2] = 255 - a[i + 2]; });
+    else if (t === 'threshold') { const v = num(op.v, 128, 1, 254); pix((a, i) => { const L = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2], o = L >= v ? 255 : 0; a[i] = a[i + 1] = a[i + 2] = o; }); }
+    else if (t === 'removeBg' || t === 'keepColor') {
+      const col = rgb(op.color) || (t === 'removeBg' ? bgAuto() : null); if (!col) continue; const tol = num(op.tol, 60, 5, 250), keep = t === 'keepColor';
+      pix((a, i) => { const d = Math.hypot(a[i] - col[0], a[i + 1] - col[1], a[i + 2] - col[2]), near = d <= tol; if (keep ? !near : near) a[i] = a[i + 1] = a[i + 2] = 255; });
+    }
+    else if (t === 'sharpen') conv([0, -1, 0, -1, 5, -1, 0, -1, 0], 1);
+    else if (t === 'blur') { const n = Math.round(num(op.v, 1, 1, 4)); for (let k = 0; k < n; k++) conv([1, 2, 1, 2, 4, 2, 1, 2, 1], 16); }
+    else if (t === 'edges') {   // contorni scuri su bianco (Sobel)
+      const d = x.getImageData(0, 0, c.width, c.height), a = d.data, W = c.width, H = c.height, L = new Float32Array(W * H); for (let i = 0; i < W * H; i++) L[i] = 0.299 * a[i * 4] + 0.587 * a[i * 4 + 1] + 0.114 * a[i * 4 + 2];
+      for (let y = 1; y < H - 1; y++) for (let X = 1; X < W - 1; X++) { const k = y * W + X, gx = L[k - W + 1] + 2 * L[k + 1] + L[k + W + 1] - L[k - W - 1] - 2 * L[k - 1] - L[k + W - 1], gy = L[k + W - 1] + 2 * L[k + W] + L[k + W + 1] - L[k - W - 1] - 2 * L[k - W] - L[k - W + 1], v = clamp(255 - Math.hypot(gx, gy)); a[k * 4] = a[k * 4 + 1] = a[k * 4 + 2] = v; }
+      x.putImageData(d, 0, 0);
+    }
+    done.push(t);
+  }
+  const s2 = Math.min(1, 2048 / Math.max(c.width, c.height)); if (s2 < 1) { const n = document.createElement('canvas'); n.width = Math.round(c.width * s2); n.height = Math.round(c.height * s2); n.getContext('2d').drawImage(c, 0, 0, n.width, n.height); c = n; }
+  return { img: c.toDataURL('image/jpeg', 0.88), w: r2(w), x: r2(cx), y: r2(cy), done, px: [c.width, c.height], w0: W0 };
+}
+let refAiBusy = null, refAiQ = '', refAiNote = '';
+const REF_PROMPT = `Sei l'assistente di "Forma3D" che modifica la FOTO DI RIFERIMENTO (velina) usata per ricalcare una forma da stampare in 3D. Non puoi disegnare pixel nuovi: rispondi SOLO con operazioni che la pagina applica, nell'ordine, alla foto attuale (che vedi allegata, se c'è).
+OPERAZIONI (JSON):
+{"op":"crop","x":0..1,"y":0..1,"w":0..1,"h":0..1}  ritaglio, frazioni della larghezza/altezza ATTUALI, origine in alto a sinistra
+{"op":"rotate","deg":-360..360}  ruota in senso orario (positivo) attorno al centro; i bordi nuovi sono bianchi. Per raddrizzare un oggetto storto usa l'angolo che vedi.
+{"op":"flip","dir":"h"|"v"}  specchia orizzontale o verticale
+{"op":"brightness","v":-100..100} {"op":"contrast","v":-100..100} {"op":"saturation","v":-100..100} {"op":"gamma","v":0.2..5}
+{"op":"grayscale"} {"op":"invert"} {"op":"threshold","v":1..254}  bianco/nero: sopra v bianco
+{"op":"removeBg","color":[r,g,b] (facoltativo: senza, il colore del bordo),"tol":5..250}  i pixel vicini a quel colore diventano bianchi
+{"op":"keepColor","color":[r,g,b],"tol":5..250}  tutto ciò che NON è vicino a quel colore diventa bianco
+{"op":"sharpen"} {"op":"blur","v":1..4} {"op":"edges"}  solo i contorni, scuri su bianco
+Scopo tipico: rendere la forma ben contrastata su sfondo bianco per il ricalco automatico. Scegli valori sensati guardando la foto (colori e coordinate del ritaglio veri).
+Rispondi SOLO con JSON: {"ops":[...],"message":"1-2 frasi in italiano su cosa hai fatto (o perché non si può)"}. Se la richiesta chiede di aggiungere o inventare contenuti nell'immagine, spiega che puoi solo ritagliare, ruotare, regolare colori e sfondo, e proponi l'alternativa.`;
+async function refAiRun() {
+  const R = S.ref, q = ($('#refAiQ')?.value || '').trim(); if (refAiBusy) { refAiBusy.abort(); return; } if (!R || !q) return; refAiQ = q;
+  if (!sample) { toast('L\'AI non è disponibile in questa vista'); return; }
+  const say = t => { refAiNote = t; const m = $('#refAiMsg'); if (m) m.textContent = t; };
+  const ctl = refAiBusy = new AbortController(); renderInspector(); say('Guardo la foto…');
+  try {
+    const lim = await sample.limits?.().catch(() => null), canImg = !!lim?.images, im = await imgOf(R.img);
+    let images;
+    if (canImg) { const sc = Math.min(1, 1024 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * sc); c.height = Math.round(im.height * sc); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); images = [await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85))]; }
+    const input = `${REF_PROMPT}\n\nFOTO ATTUALE: ${im.width} × ${im.height} pixel${canImg ? ' (allegata)' : ' (NON allegata: non la vedi, quindi usa solo operazioni su tutta la foto, niente ritagli o colori precisi)'}.\nRICHIESTA DELL'UTENTE: ${q}`;
+    const res = await sample.json(input, { images, signal: ctl.signal, modelTier: 'default', cache: false, onText: () => say('Preparo la modifica…') });
+    const ops = Array.isArray(res?.ops) ? res.ops : [], msg = String(res?.message || '').slice(0, 400);
+    if (!ops.length) { say(msg || 'Nessuna modifica da fare.'); return; }
+    const out = await applyImgOps(S.ref, ops); if (!out.done.length) { say(msg || 'Non ho capito quali modifiche fare.'); return; }
+    (S.refHist ||= []).push({ img: R.img, w: R.w, x: R.x, y: R.y }); if (S.refHist.length > 8) S.refHist.shift();
+    Object.assign(S.ref, { img: out.img, w: out.w, x: out.x, y: out.y, on: true }); SKD.traceJSON = null;
+    refChanged(true); say(msg || 'Foto modificata.');
+  } catch (e) {
+    if (e?.name === 'AbortError' || ctl.signal.aborted) say('Fermato.');
+    else if (e?.code === 'not_granted') say('L\'AI non è stata autorizzata per questa pagina.');
+    else if (e?.code === 'rate_limited') say('Troppe richieste: riprova tra poco.');
+    else { console.warn(e); say('Non sono riuscito a modificare la foto: ' + (e?.message || 'errore').slice(0, 160)); }
+  } finally { if (refAiBusy === ctl) refAiBusy = null; const b = $('#insp [data-skact="refai"]'); if (b) b.textContent = 'Applica'; }
+}
 function refChanged(panel) { drawSketch(); if (panel) renderInspector(); scheduleSave(); }
 function refPanel(fld) {
   const R = S.ref, file = t => `<label class="btn sm" style="display:inline-flex;align-items:center;cursor:pointer">${t}<input type="file" id="refFile" accept="image/*" hidden></label>`;
@@ -2042,6 +2132,9 @@ function refPanel(fld) {
   <div class="grid3">${fld('Larghezza mm', 'refW', R.w)}${fld('Centro X', 'refX', R.x)}${fld('Centro Y', 'refY', R.y)}</div>
   <div class="grid2" style="margin-top:6px">${fld('Rotazione °', 'refR', R.rot, 5)}<div class="fld"><label>Opacità</label><input type="range" id="refO" min="10" max="100" step="5" value="${Math.round(R.op * 100)}"></div></div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-skact="refon">${R.on ? 'Nascondi' : 'Mostra'}</button><button class="btn sm" data-skact="cal" ${R.on ? '' : 'disabled'}>Calibra con 2 punti</button>${file('Sostituisci…')}<button class="btn sm red" data-skact="refdel">Togli foto</button></div>${calHtml}
+  <h4>Modifica la foto con l'AI</h4>
+  <div class="row" style="flex-wrap:nowrap;gap:6px"><input id="refAiQ" placeholder="Es.: togli lo sfondo, più contrasto, ritaglia solo la chiave, raddrizzala" style="flex:1;min-width:0;height:36px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:transparent;color:inherit" value="${esc(refAiQ)}" ${sample ? '' : 'disabled'}><button class="btn sm pri" data-skact="refai" ${sample ? '' : 'disabled'}>${refAiBusy ? 'Ferma' : 'Applica'}</button></div>
+  <div class="row" style="margin-top:6px;align-items:center"><span id="refAiMsg" class="hint" style="flex:1;margin:0">${refAiNote ? esc(refAiNote) : sample ? 'Scrivi cosa cambiare: l\'AI guarda la foto e la ritaglia, ruota, regola colori e sfondo (non disegna cose nuove).' : 'L\'AI non è disponibile in questa vista.'}</span>${S.refHist?.length ? '<button class="btn sm" data-skact="refundo">Annulla modifica</button>' : ''}</div>
   ${R.on ? `<h4>Ricalco automatico</h4>
   <div class="row"><button class="btn sm ${SKD.trace ? 'pri' : ''}" data-skact="trace">Tocca la forma da ricalcare</button><button class="btn sm" data-skact="traceauto">Forma principale</button></div>
   <div class="grid2" style="margin-top:6px"><div class="fld"><label>Tolleranza colore</label><input type="range" id="skTT" min="5" max="120" step="5" value="${skOpt.tt}"></div><div class="fld"><label>Dettaglio</label><select id="skTD">${[[1, 'Basso'], [2, 'Medio'], [3, 'Alto']].map(([v, t]) => `<option value="${v}" ${+skOpt.td === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
@@ -2609,7 +2702,9 @@ function sketchPanelClick(t) {
   else if (a === 'finish') finishSketch();
   else if (a === 'undo') skUndo();
   else if (a === 'refon') { S.ref.on = !S.ref.on; SKD.cal = null; refChanged(true); }
-  else if (a === 'refdel') { S.ref = null; SKD.cal = null; refChanged(true); }
+  else if (a === 'refdel') { S.ref = null; S.refHist = []; SKD.cal = null; refChanged(true); }
+  else if (a === 'refai') refAiRun();
+  else if (a === 'refundo') { const h = S.refHist?.pop(); if (h && S.ref) { Object.assign(S.ref, h); refChanged(true); toast('Foto com\'era prima'); } }
   else if (a === 'cal') { SKD.cal = []; SKD.trace = false; skChanged(); toast('Tocca due punti sulla foto di cui conosci la distanza'); }
   else if (a === 'trace') { SKD.trace = !SKD.trace; SKD.cal = null; skChanged(); if (SKD.trace) toast('Tocca dentro la forma da ricalcare'); }
   else if (a === 'traceauto') { SKD.trace = false; autoTrace(null); }
@@ -2620,7 +2715,7 @@ function sketchPanelClick(t) {
     SKD.cal = null; refChanged(true); toast(`Scala calibrata: la foto è larga ${fmt(R.w)} mm`);
   }
 }
-$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && S.cut && /^cut(At|Gap)$/.test(e.target.id)) { e.preventDefault(); e.target.dispatchEvent(new Event('change', { bubbles: true })); doCut(); return; } if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } if (e.key === 'Enter' && e.target.id === 'rsP') { e.preventDefault(); $('#insp [data-rs="go"]')?.click(); } });
+$('#insp').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'refAiQ') { e.preventDefault(); refAiRun(); return; } if (e.key === 'Enter' && S.cut && /^cut(At|Gap)$/.test(e.target.id)) { e.preventDefault(); e.target.dispatchEvent(new Event('change', { bubbles: true })); doCut(); return; } if (e.key === 'Enter' && /^df[ABXY]$/.test(e.target.id)) { e.preventDefault(); $('#insp [data-dfm="go"]')?.click(); } if (e.key === 'Enter' && e.target.id === 'rsP') { e.preventDefault(); $('#insp [data-rs="go"]')?.click(); } });
 $('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref && S.tool === 'sketch') { S.ref.op = e.target.value / 100; drawSketch(); } });
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -2676,7 +2771,7 @@ canvas.addEventListener('pointerdown', e => {
     marq = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, add: e.shiftKey || e.ctrlKey || e.metaKey, on: false, mouse: e.pointerType === 'mouse' };
     orbit.enabled = false; canvas.setPointerCapture(e.pointerId); clearHover(); return;
   }
-  if (arrow.visible && S.tool === 'select' && e.isPrimary && !S.mode) {
+  if (arrow.visible && S.tool === 'select' && e.isPrimary && e.button === 0 && !S.mode) {
     setRay(e); const h = ray.intersectObject(arrow, true)[0];
     if (h) {
       const n = node(S.sel);
@@ -2746,7 +2841,7 @@ canvas.addEventListener('pointerup', e => {
     if (m.on) { down = null; marqueeSelect(m); return; }
   }
   if (drag) { orbit.enabled = true; labels.drag = null; liveIds = null; if (drag.delta) pushUndo(drag.snap); drag = null; changed(); down = null; return; }
-  if (!down || tcWasDragging) { down = null; return; }
+  if (!down || tcWasDragging || e.button === 2) { down = null; return; }   // il tasto destro sposta la vista o apre il menu, non seleziona
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
   if (moved > 7) return;
   setRay(e); onTap(e);
@@ -2786,6 +2881,88 @@ function marqueeSelect(m) {
   setMulti(ids); changed(); if (ids.length) openInsp();
   toast(ids.length ? `${ids.length} ${ids.length === 1 ? 'oggetto selezionato' : 'oggetti selezionati'}` + (ids.length > 1 && m.mouse ? ' · Alt+clic per aggiungere o togliere' : '') : 'Nessun oggetto nel riquadro');
 }
+/* menu del tasto destro: clic destro senza trascinare (trascinando col destro si sposta la vista) */
+let rcDown = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { closeCtx(); if (e.button === 2) rcDown = { x: e.clientX, y: e.clientY }; }, true);
+canvas.addEventListener('pointerup', e => { if (e.button !== 2 || !rcDown) return; const d = Math.hypot(e.clientX - rcDown.x, e.clientY - rcDown.y); rcDown = null; if (d < 6) openCtx(e); }, true);
+function insAct(a) { renderInspector(); const b = document.createElement('button'); b.dataset.act = a; b.hidden = true; $('#insp').appendChild(b); b.click(); b.remove(); }
+function closeCtx() { const m = $('#ctxMenu'); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ''; } }
+function openCtx(e) {
+  if (S.preview || S.cut || S.wallEdit) return;
+  setRay(e); const items = [];   // [testo, funzione, {tip, red, on, row}] oppure '-' (separatore) o {h: titolo}
+  const add = (t, run, o = {}) => items.push({ t, run, ...o });
+  if (S.tool === 'sketch') {
+    if (SKD.need || SKD.pick) {
+      items.push({ h: 'Dove disegnare' });
+      add('Piano di stampa (XY)', () => skChoose(GROUND, null)); add('Piano frontale (XZ)', () => skChoose(BASE_PLANES.xz, null)); add('Piano laterale (YZ)', () => skChoose(BASE_PLANES.yz, null));
+      items.push('-'); add('Esci dallo schizzo', () => setTool('select'));
+    } else {
+      const ph = skHit(e), sg = !ph && SKD.pts.length > 1 ? skNearSeg(e) : null;
+      if (ph && ph.what === 'p') { const i = ph.i, q = SKD.pts[i], cv = !!(q.a || q.i || q.o);
+        items.push({ h: 'Punto ' + (i + 1) });
+        add(cv ? 'Rendi spigolo vivo' : 'Rendi curvo', () => skSetSmooth(i, !cv));
+        if (!cv && SKD.pts.length > 2 && (SKD.closed || (i > 0 && i < SKD.pts.length - 1))) { add('Raccorda ' + fmt(skOpt.fr ?? 2) + ' mm', () => skCorner(i, skOpt.fr ?? 2)); add('Smussa ' + fmt(skOpt.fr ?? 2) + ' mm', () => skCorner(i, skOpt.fr ?? 2, true)); }
+        add('Elimina punto', () => skDeletePoint(i), { red: true }); items.push('-');
+      } else if (sg) { const i = sg.i, cv = skSegCurved(i); SKD.seg = i; SKD.segT = sg.t; SKD.sel = -1; skChanged();
+        items.push({ h: 'Lato ' + (i + 1) + '–' + ((i + 1) % SKD.pts.length + 1) });
+        add(cv ? 'Raddrizza' : 'Curva', () => skSegToggle(i)); add('Dividi a metà', () => { skInsert(i, 0.5); skChanged(); }); add('Aggiungi un punto qui', () => { skInsert(i, sg.t); skChanged(); }); items.push('-');
+      }
+      if (!SKD.closed && SKD.pts.length > 2) add('Chiudi il contorno', () => { skPush(); SKD.closed = true; SKD.sel = -1; skChanged(); });
+      if (!SKD.closed && SKD.pts.length) add('Termina il tratto (Esc)', () => { skPush(); skNewLoop(); skChanged(); });
+      add('Annulla (Ctrl+Z)', skUndo, { dis: !SKD.hist.length });
+      if (SKD.pts.length > 1) { add('Specchia il contorno ↔', () => skLoopAct('mx')); add('Ruota il contorno 90°', () => skLoopAct('rot')); }
+      items.push('-');
+      if (!SKD.edit) add('Cambia faccia…', () => { SKD.pick = true; skPickKey = ''; skChanged(); toast('Clic sulla faccia piana su cui disegnare'); });
+      add(SKD.edit ? 'Aggiorna solido' : 'Crea solido 3D (Invio)', finishSketch, { pri: true, dis: !skItems().length });
+      add('Esci senza creare', () => setTool('select'));
+    }
+  } else {
+    const h = bodyHits()[0], n = h && node(h.object.userData.id);
+    if (n) {
+      if (!selIds().includes(n.id)) { clearSel(); S.sel = n.id; changed(); }
+      const fid = faceFromHit(n, h), many = selIds().length > 1, ns = selIds().map(node).filter(Boolean), role = new Set(ns.map(roleOf)).size === 1 ? roleOf(ns[0]) : null;
+      items.push({ h: many ? ns.length + ' oggetti' : n.name });
+      items.push({ row: [['Unisci', 'solid'], ['Foro', 'hole'], ['Interseca', 'isx']].map(([t, r]) => ({ t, on: role === r, col: r === 'hole' ? '#e5484d' : r === 'isx' ? '#8b5cf6' : '', run: () => setRole(r) })) });
+      add('Duplica (Ctrl+D)', duplicateSel);
+      add('Sposta', () => setTool('move')); add('Ruota', () => setTool('rotate')); add('Ridimensiona', () => setTool('scale'));
+      if (!many && PLANAR(fid)) add('Disegna su questa faccia', () => { S.sel = n.id; S.face = fid; S.level = 'face'; S.edges = []; setTool('sketch'); });
+      if (!many) add('Sposta su un\'altra faccia…', () => insAct('mate'));
+      add('Appoggia sul piano', layOnBed);
+      if (!many) add('Dividi…', splitSel);
+      items.push('-');
+      if (!many) add('Aggiungi al pezzo…', () => insAct('join'));
+      if (ns.some(x => x.g)) add('Separa dal pezzo', unjoinSel);
+      add('Nascondi (Maiusc+H)', hideSel);
+      add('Centra la vista qui', () => { orbit.target.copy(h.point); orbit.update(); invalidate(); });
+      items.push('-');
+      add('Elimina (Canc)', deleteSel, { red: true });
+    } else {
+      items.push({ h: 'Vista e modello' });
+      add('Annulla (Ctrl+Z)', () => $('#bUndo').click(), { dis: $('#bUndo').disabled }); add('Ripeti (Ctrl+Y)', () => $('#bRedo').click(), { dis: $('#bRedo').disabled });
+      items.push('-');
+      add('Seleziona tutto (Ctrl+A)', selectAll, { dis: !S.nodes.length });
+      if (S.nodes.some(x => x.hid)) add('Mostra tutti gli oggetti', showAll);
+      if (S.sel || S.msel.length) add('Deseleziona', () => { clearSel(); changed(); });
+      add('Nuovo schizzo', () => { clearSel(); setTool('sketch'); });
+      items.push({ row: [['Cubo', 'box'], ['Cilindro', 'cylinder'], ['Sfera', 'sphere']].map(([t, k]) => ({ t, run: () => addBody(k) })) });
+      items.push('-');
+      add((S.struct ? '✓ ' : '') + 'Struttura (fori e tagli)', toggleStruct); add((S.xray ? '✓ ' : '') + 'Trasparenza', toggleXray);
+      add('Inquadra tutto', () => setView('fit')); add('Vista isometrica', () => setView('iso')); add('Vista dall\'alto', () => setView('top'));
+    }
+  }
+  const m = $('#ctxMenu'); m.innerHTML = ''; const fns = [];
+  const btn = (it, cls = '') => { const i = fns.push(it.run) - 1; return `<button data-ci="${i}" class="${cls}${it.red ? ' red' : ''}${it.pri ? ' pri' : ''}${it.on ? ' on' : ''}" ${it.dis ? 'disabled' : ''} style="${it.on && it.col ? 'background:' + it.col + ';color:#fff' : ''}">${esc(it.t)}</button>`; };
+  m.innerHTML = items.map(it => it === '-' ? '<hr>' : it.h ? `<div class="ch">${esc(it.h)}</div>` : it.row ? `<div class="cr">${it.row.map(x => btn(x)).join('')}</div>` : btn(it)).join('');
+  m.onclick = ev => { const b = ev.target.closest('[data-ci]'); if (!b || b.disabled) return; const f = fns[+b.dataset.ci]; closeCtx(); f && f(); };
+  m.hidden = false; const W = innerWidth, H = innerHeight, r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(e.clientX, W - r.width - 4)) + 'px'; m.style.top = Math.max(4, Math.min(e.clientY, H - r.height - 4)) + 'px';
+  m.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
+}
+addEventListener('pointerdown', e => { if (!e.target.closest('#ctxMenu') && e.target !== canvas) closeCtx(); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#ctxMenu').hidden) { e.stopPropagation(); e.preventDefault(); closeCtx(); } }, true);
+addEventListener('wheel', closeCtx, { passive: true });
+
 let lastTap = null;
 function onTap(e) {
   if (S.tool === 'sketch') { sketchTap(e); return; }
@@ -3184,7 +3361,7 @@ function loadRecord(rec, keepView) {
     g.computeVertexNormals(); g.computeBoundingBox(); meshStore[mid] = { geo: g };
   }
   S.pid = rec.id; store.set('f3cur', rec.id);
-  S.nodes = sanitize(rec.nodes); S.ref = rec.ref || null; $('#pname').value = rec.name || 'Senza nome';
+  S.nodes = sanitize(rec.nodes); S.ref = rec.ref || null; S.refHist = []; refAiNote = ''; $('#pname').value = rec.name || 'Senza nome';
   S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = !!rec.sample;
   changed(); if (!keepView) setView('iso');
 }
@@ -3198,7 +3375,7 @@ async function newProject(nodes = [], name = 'Nuovo progetto', sample = false) {
   await saveNow();
   if (S.tool !== 'select') setTool('select');
   S.pid = newPid(); store.set('f3cur', S.pid);
-  S.nodes = nodes; S.ref = null; $('#pname').value = name; S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = sample;
+  S.nodes = nodes; S.ref = null; S.refHist = []; refAiNote = ''; $('#pname').value = name; S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = sample;
   changed(); setView('iso'); await saveNow(); closeModals();
 }
 
