@@ -58,7 +58,7 @@ const S = {
 };
 const snapshot = () => JSON.stringify({ n: S.nodes, name: $('#pname').value });
 function pushUndo(snap) { S.undo.push(snap ?? snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
-function clearSel() { S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; S.fsel = []; }
+function clearSel() { S.listKeep = false; S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; S.fsel = []; }
 /* più facce: S.fsel = [{id, fid}] (≥ 2, anche di oggetti diversi) con Ctrl+clic; l'ultima è anche S.sel / S.face */
 const isMultiFace = () => S.fsel.length > 1;
 function checkFsel() {
@@ -77,6 +77,17 @@ const isMulti = () => S.msel.length > 1;
 const selIds = () => isMulti() ? S.msel : isMultiFace() ? [...new Set(S.fsel.map(f => f.id))] : S.sel ? [S.sel] : [];   // con più facce: i corpi a cui appartengono
 const manyBodies = () => selIds().length > 1;
 function selMoveSet() { const out = new Set(); selIds().forEach(id => groupOf(node(id)).forEach(x => out.add(x))); return [...out]; }   // ciò che si muove insieme: i corpi scelti e i loro pezzi
+/* cosa si sposta: i corpi scelti con i loro pezzi (un foro scelto si muove da solo) + i fori «liberi» che forano solo quei pezzi */
+function riders(ms) {
+  const set = new Set(ms), sb = ms.filter(x => !x.hole && !x.cut).map(boxOfNode); if (!sb.length) return [];
+  const others = S.nodes.filter(x => !x.hole && !x.cut && !set.has(x)).map(boxOfNode);
+  return S.nodes.filter(h => { if (!h.hole || h.cut || set.has(h) || holeScope(h)) return false; const hb = boxOfNode(h);
+    return sb.some(b => b.intersectsBox(hb)) && !others.some(b => b.intersectsBox(hb)); });
+}
+function moveSet(ids = selIds(), part = !isMulti() && S.level === 'part') {
+  const out = new Set(); ids.forEach(id => { const n = node(id); if (n) (n.hole && !part ? [n] : groupOf(n)).forEach(x => out.add(x)); });
+  const ms = [...out]; return [...ms, ...riders(ms)];
+}
 function setMulti(ids) { ids = [...new Set(ids)].filter(id => node(id)); clearSel(); if (ids.length === 1) S.sel = ids[0]; else if (ids.length) { S.msel = ids; S.sel = ids[ids.length - 1]; } }
 function copySet(list, M, suffix) {   // copia mantenendo separati i pezzi diversi
   const by = new Map(); list.forEach(x => { const k = x.g || x.id; if (!by.has(k)) by.set(k, []); by.get(k).push(x); });
@@ -907,7 +918,7 @@ function updateGizmos() {
   if (isMulti()) {
     if (S.tool === 'scale') { scaleGizmo(); return; }
     if (S.tool === 'move' || S.tool === 'rotate') {
-      const ms = selMoveSet(); pivot.position.copy(modelBox(true, ms).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
+      const ms = moveSet(); pivot.position.copy(modelBox(true, ms).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
       const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
       tc.setMode(S.tool === 'move' ? 'translate' : 'rotate'); tc.attach(pivot);
     }
@@ -919,7 +930,7 @@ function updateGizmos() {
     if (S.tool === 'select' && (isMultiFace() ? faceList().every(f => canPush(f.n, f.fid)) : canPush(n, S.face) || deformOn())) { arrowState.c.copy(fi.c).applyMatrix4(m.matrixWorld); arrowState.n.copy(fi.n).applyQuaternion(m.quaternion).normalize(); arrow.visible = true; } }
   if (S.tool === 'scale') scaleGizmo();
   if (S.tool === 'move' || S.tool === 'rotate') {
-    const ms = selMoveSet(); const b = modelBox(true, ms); pivot.position.copy(b.getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
+    const ms = moveSet(); const b = modelBox(true, ms); pivot.position.copy(b.getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.updateMatrixWorld();
     const inv = pivot.matrixWorld.clone().invert(); pivRel = ms.map(x => ({ id: x.id, rel: inv.clone().multiply(matOf(x)) }));
     tc.setMode(S.tool === 'move' ? 'translate' : 'rotate'); tc.attach(pivot);
   }
@@ -1054,9 +1065,9 @@ function deformCard(n, fid) {
   <p class="hint">Cambia solo questa faccia: quella opposta resta com'è${n.type === 'cylinder' ? ' (il cilindro diventa un tronco di cono)' : ''}. «Sposta» la fa scorrere di lato e inclina le pareti. Puoi anche trascinare la freccia blu.${di.side ? ' Il corpo viene riorientato in modo che questa faccia diventi la sua testa.' : ''}</p>`;
 }
 function renderMultiPanel(el) {
-  const ns = S.msel.map(node).filter(Boolean), ms = selMoveSet(), sz = boxSize(modelBox(true, ms)).map(r2), allHole = ns.every(x => x.hole), anyG = ns.some(x => x.g);
+  const ns = S.msel.map(node).filter(Boolean), ms = moveSet(), sz = boxSize(modelBox(true, ms)).map(r2), allHole = ns.every(x => x.hole), anyG = ns.some(x => x.g);
   const extra = ms.length - ns.length;
-  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${ns.length} oggetti selezionati</h3><div class="sub" style="margin:0">Ingombro ${sz.map(fmt).join(' × ')} mm${extra ? ` · si muovono anche ${extra} corpi dei loro pezzi` : ''}</div></div><button class="ib" data-act="desel" title="Deseleziona (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${ns.length} oggetti selezionati</h3><div class="sub" style="margin:0">Ingombro ${sz.map(fmt).join(' × ')} mm${extra ? ` · si muovono anche ${extra} corpi dei loro pezzi o fori` : ''}</div></div><button class="ib" data-act="desel" title="Deseleziona (Esc)"><svg class="ic"><use href="#i-x"/></svg></button></div>
   <div class="list">${ns.map(x => `<div style="display:flex;align-items:center"><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Seleziona solo questo"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}</button><button class="kx" data-unsel="${esc(x.id)}" title="Togli dalla selezione">×</button></div>`).join('')}</div>
   ${roleSeg(ns)}${S.tool === 'scale' ? scaleCard() : ''}
   <h4>Estrudi tutti</h4>
@@ -1085,14 +1096,15 @@ function renderInspector() {
   if (S.wallEdit && !(S.wallEdit === S.sel && !isMulti() && n)) S.wallEdit = null;
   $('#tWall')?.classList.toggle('on', !!S.wallEdit);
   if (S.wallEdit) { renderWallPanel(el, n); return; }
-  if (isMulti()) { renderMultiPanel(el); return; }
-  if (!n) {
+  if (isMulti() && !S.listKeep) { renderMultiPanel(el); return; }
+  if (!n || S.listKeep) {
     const sz = boxSize(modelBox()).map(r2);
     const groups = {}; S.nodes.forEach(x => { if (x.g) (groups[x.g] ||= []).push(x); }); const gIdx = Object.keys(groups);
     const nh = S.nodes.filter(x => x.hid && !x.cut).length;
     el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti${nh ? ` · ${nh} nascosti` : ''}</div>
     ${nh ? `<div class="row" style="margin:4px 0 2px"><button class="btn sm pri" data-act="showall">Mostra tutti (${nh} nascosti)</button></div>` : ''}
-    <div class="list">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li" style="flex:1;min-width:0" data-pick="${esc(x.id)}"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>
+    ${n ? `<div class="row" style="margin:4px 0 2px;align-items:center"><b style="flex:1;font-size:13px">${selIds().length > 1 ? selIds().length + ' oggetti selezionati' : '«' + esc(n.name) + '» selezionato'}</b><button class="btn sm pri" data-act="listdone">Opzioni della selezione</button><button class="btn sm" data-act="desel">Deseleziona</button></div>` : ''}
+    <div class="list plist">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li${n && selIds().includes(x.id) ? ' on' : ''}" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Clic: seleziona · Alt+clic: aggiunge o toglie dalla selezione"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>${S.nodes.filter(x => !x.cut).length > 1 ? '<p class="hint" style="margin:2px 0 0">Alt+clic sui nomi per sceglierne più di uno.</p>' : ''}
     ${S.nodes.length ? `<h4>Adatta tutto il pezzo a queste misure (mm)</h4>
     <div class="grid3">${numF('X', 'fit.0', sz[0])}${numF('Y', 'fit.1', sz[1])}${numF('Z', 'fit.2', sz[2])}</div>
     <label class="chk"><input type="checkbox" id="fitLock" ${store.get('f3lock', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
@@ -1390,7 +1402,7 @@ function separateSel() {
 /* allinea / distribuisci: ogni pezzo si muove intero; riferimento = ingombro della selezione o l'ultimo scelto */
 S.alignLast = store.get('f3alr', false);
 function alignUnits() {
-  const by = new Map(); selIds().map(node).filter(Boolean).forEach(n => { const k = n.g || n.id; if (!by.has(k)) by.set(k, groupOf(n)); });
+  const by = new Map(), done = new Set(); selIds().map(node).filter(Boolean).forEach(n => { const k = n.hole ? n.id : n.g || n.id; if (by.has(k) || done.has(n.id)) return; const ms = moveSet([n.id], false).filter(x => !done.has(x.id)); ms.forEach(x => done.add(x.id)); by.set(k, ms); });
   return [...by.values()].map(ms => { const b = new THREE.Box3(), sol = ms.filter(x => !x.hole && !x.cut); (sol.length ? sol : ms).forEach(x => b.union(boxOfNode(x))); return { ms, b, last: ms.some(x => x.id === S.sel) }; });
 }
 const AL_NAMES = [['a sinistra', 'al centro in X', 'a destra'], ['davanti', 'al centro in Y', 'dietro'], ['in basso', 'al centro in Z', 'in alto']];
@@ -1459,7 +1471,7 @@ function bottomFace(n) { let best = null, bz = Infinity; for (const f of faceIds
 function doMate(A, fa, B, fb, join) {
   const FA = worldFace(A, fa), FB = worldFace(B, fb);
   const T = alignMat(FA.wc, FA.wn, FB.wc, FB.wn.clone().negate());
-  const ms = groupOf(A);
+  const ms = moveSet([A.id]);
   commit(() => { ms.forEach(x => setFromMatrix(x, T.clone().multiply(matOf(x)))); if (join) joinInto(ms, B); S.face = null; S.edges = []; S.level = 'body'; });
   toast(join ? 'Spostato e aggiunto al pezzo' : 'Spostato sulla faccia scelta (resta un corpo separato)');
 }
@@ -1551,17 +1563,17 @@ $('#mbOk').onclick = () => { if (S.cut) doCut(); };
 function layOnBed() {
   const n = node(S.sel);
   if (isMulti()) {   // ogni pezzo scelto si appoggia sul piano per conto suo
-    const seen = new Set(); commit(() => selMoveSet().forEach(x => { const k = x.g || x.id; if (!seen.has(k)) { seen.add(k); dropNodes(groupOf(x)); } }));
+    const done = new Set(); commit(() => selIds().forEach(id => { if (done.has(id)) return; const ms = moveSet([id], false).filter(x => !done.has(x.id)); ms.forEach(x => done.add(x.id)); dropNodes(ms); }));
     toast('Oggetti appoggiati sul piano'); return;
   }
   if (!n) { if (!S.nodes.length) return; commit(dropAll); toast('Tutto appoggiato sul piano di stampa'); return; }
-  const ms = groupOf(n); const useFace = S.face && S.face !== 'sides';
+  const ms = moveSet([n.id]); const useFace = S.face && S.face !== 'sides';
   commit(() => {
     if (useFace) {
       const F = worldFace(n, S.face); const T = alignMat(F.wc, F.wn, F.wc, V3(0, 0, -1));
       ms.forEach(x => setFromMatrix(x, T.clone().multiply(matOf(x))));
     }
-    dropNodes(ms); S.face = null; S.level = ms.length > 1 ? 'part' : 'body';
+    dropNodes(ms); S.face = null; S.level = groupOf(n).length > 1 && !n.hole ? 'part' : 'body';
   });
   toast(useFace ? 'Ruotato e appoggiato sul piano con la faccia scelta' : 'Appoggiato sul piano di stampa');
 }
@@ -1691,7 +1703,7 @@ $('#insp').addEventListener('change', e => {
     else if (k === 'isx') { if (t.checked) { n.isx = 'i' + n.id.slice(-6); n.hole = false; } else delete n.isx; }
     else { const [a, sub] = k.split('.'); let v = parseFloat(t.value); if (!isFinite(v)) return;
       if (a === 'p') { if (v <= 0 && !(sub === 'r2' || (n.type === 'box' && sub === 'r'))) v = 0.2; if (sub === 'n') v = Math.max(3, Math.round(v)); n.p[sub] = v; if (n.type === 'tube') n.p.ri = Math.min(n.p.ri, n.p.ro - 0.2); if (n.type === 'prism' && sub === 'n') { delete n.mods; S.face = null; S.edges = []; } }
-      else if (a === 'pos' || a === 'rot') { const d = v - n[a][+sub]; if (a === 'pos' && n.g) groupOf(n).forEach(x => x.pos[+sub] = r2(x.pos[+sub] + d)); else n[a][+sub] = v; } }
+      else if (a === 'pos' || a === 'rot') { const d = v - n[a][+sub]; if (a === 'pos') moveSet([n.id]).forEach(x => x.pos[+sub] = r2(x.pos[+sub] + d)); else n[a][+sub] = v; } }
   });
 });
 $('#insp').addEventListener('click', e => {
@@ -1704,7 +1716,14 @@ $('#insp').addEventListener('click', e => {
     else { S.cut.ax = c; S.cut.at = 0; store.set('f3sax', c); drawCut(); renderInspector(); } return; }
   if (t.dataset.rs) { const p = t.dataset.rs === 'go' ? parseFloat($('#rsP')?.value) : +t.dataset.rs; if (p > 0 && p !== 100) resizeSel([p / 100, p / 100, p / 100]); return; }
   if (t.dataset.vis) { toggleHid(t.dataset.vis); return; }
-  if (t.dataset.pick) { const x = node(t.dataset.pick); if (x?.hid) { toggleHid(x.id); toast('«' + x.name + '» di nuovo visibile'); } clearSel(); S.sel = t.dataset.pick; changed(); return; }
+  if (t.dataset.pick) { const x = node(t.dataset.pick); if (x?.hid) { toggleHid(x.id); toast('«' + x.name + '» di nuovo visibile'); }
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {   // Alt+clic sui nomi: aggiunge o toglie dalla selezione, l'elenco resta aperto
+      const cur = selIds(), keep = S.listKeep || !!t.closest('.plist'); setMulti(cur.includes(x.id) ? cur.filter(id => id !== x.id) : [...cur, x.id]); S.listKeep = keep && !!S.sel; changed(); return; }
+    clearSel(); S.sel = t.dataset.pick; changed(); return; }
+  if (S.listKeep) { const a = t.dataset.act;
+    if (a === 'listdone') { S.listKeep = false; renderInspector(); return; }
+    if (a === 'desel') { clearSel(); changed(); return; }
+    if (a === 'showall') { showAll(); return; } if (a === 'drop-all') { commit(dropAll); return; } if (a === 'center-all') { commit(centerAll); return; } }
   if (t.dataset.ask) { $('#aiq').value = t.dataset.ask; $('#aiq').focus(); return; }
   if (isMulti()) {
     const a = t.dataset.act, ns = S.msel.map(node).filter(Boolean);
@@ -1714,7 +1733,7 @@ $('#insp').addEventListener('click', e => {
     else if (a === 'm-fz+' || a === 'm-fz-') { const wn = V3(0, 0, a === 'm-fz+' ? 1 : -1), ids = S.msel.slice(), list = facesAlong(ids, wn, a === 'm-fz+' ? 'top' : 'bot');
       if (!list.length) { toast('Nessun oggetto ha una faccia rivolta ' + (a === 'm-fz+' ? 'in alto' : 'in basso')); return; }
       const last = list[list.length - 1]; selectFacesOf(list.map(f => f.id), node(last.id), last.fid); changed(); }
-    else if (a === 'm-move') { const d = [0, 1, 2].map(i => parseFloat($('#mv' + i).value) || 0); if (d.some(Boolean)) commit(() => selMoveSet().forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i])))); }
+    else if (a === 'm-move') { const d = [0, 1, 2].map(i => parseFloat($('#mv' + i).value) || 0); if (d.some(Boolean)) commit(() => moveSet().forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i])))); }
     else if (t.dataset.al) alignSel(+t.dataset.al[0], +t.dataset.al[1]);
     else if (t.dataset.dist) distributeSel(+t.dataset.dist);
     else if (a === 'separate') separateSel();
@@ -1781,7 +1800,7 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'separate') separateSel();
   else if (a === 'dup') duplicateSel();
   else if (a === 'mir-x' || a === 'mir-y') { const m = mirrorCopy(n, a.slice(-1)); commit(() => S.nodes.push(m)); }
-  else if (a === 'drop') commit(() => dropNodes(groupOf(n)));
+  else if (a === 'drop') commit(() => dropNodes(moveSet([n.id])));
   else if (a === 'del') deleteSel();
   else if (a === 'arr-lin') commit(() => S.nodes.push(...arrayLinear(n, Math.max(2, store.get('f3arrN', 3)), store.get('f3arrX', 20), store.get('f3arrY', 0))));
   else if (a === 'arr-circ') { const keep = store.get('f3cirKeep', true), N = Math.max(keep ? 1 : 2, Math.round(store.get('f3cirN', 6)));
@@ -2874,6 +2893,7 @@ function onTap(e) {
   const hits = S.preview ? ray.intersectObjects(resultGroup.children, false) : bodyHits();
   if (S.tool === 'measure') { const p = hits[0]?.point || groundPoint(); if (!p) return; if (S.measure.length >= 2) S.measure = []; S.measure.push(p.clone()); drawMeasure(); return; }
   if (S.preview) { toast('Esci dall\'anteprima di stampa per modificare (tasto P o menu)'); return; }
+  if (!e.altKey) S.listKeep = false;   // un clic nella scena torna al pannello della selezione (Alt+clic aggiunge e lascia aperto l'elenco)
   if (S.cut) {   // clic sul pezzo: il taglio va in quel punto
     const ms = cutSet() || [], hh = hits.find(x => ms.some(m => m.id === x.object.userData.id)), R = hh && cutRange();
     if (R) setCutAt(Math.round((hh.point.getComponent(R.i) - R.c) * 10) / 10); return;
@@ -3060,7 +3080,7 @@ function nudge(dir) {
   const n = node(S.sel); if (!n || S.preview) { toast('Seleziona prima un oggetto da spostare'); return; }
   const d = dir === 'zu' ? [0, 0, 1] : dir === 'zd' ? [0, 0, -1] : [...screenAxis(dir, V3(1, 0, 0), V3(0, 1, 0)), 0];
   const now = Date.now(); if (now - nudgeT > 1000) pushUndo(); nudgeT = now;   // pressioni ravvicinate = un solo passo di annulla
-  const ms = manyBodies() ? selMoveSet() : groupOf(n); ms.forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i] * S.step)));
+  const ms = moveSet(); ms.forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i] * S.step)));
   changed();
   const c = modelBox(true, ms).getCenter(V3()); labels.drag = { at: c, text: `${'XYZ'[d.findIndex(v => v)]} ${d.find(v => v) > 0 ? '+' : '−'}${fmt(S.step)} mm` + (manyBodies() ? ` · ${selIds().length} oggetti` : ` → X ${fmt(n.pos[0])} · Y ${fmt(n.pos[1])} · Z ${fmt(n.pos[2])}`) };
   clearTimeout(nudgeLblT); nudgeLblT = setTimeout(() => { labels.drag = null; invalidate(); }, 1200); invalidate();
