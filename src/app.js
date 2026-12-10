@@ -1084,7 +1084,7 @@ function renderMultiPanel(el) {
   <label class="chk" style="margin-top:6px"><input type="checkbox" id="alLast" ${S.alignLast ? 'checked' : ''} style="accent-color:var(--acc)"> Rispetto all'ultimo selezionato («${esc(node(S.sel)?.name || '')}» resta fermo)</label>
   ${selPieces().length > 1 ? `<h4>Booleane</h4>${boolHTML()}` : ''}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG || ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="separate" title="Ogni pezzo composto torna in corpi indipendenti; un STL con più parti staccate diventa un corpo per parte">Separa</button>' + (ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="letters" title="Per le scritte: stacca le lettere dall\'eventuale base e tiene puntini e accenti con la loro lettera">Separa lettere</button>' : '') : ''}${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}</div>
+  <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG || ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="separate" title="Ogni pezzo composto torna in corpi indipendenti; un STL con più parti staccate diventa un corpo per parte">Separa</button>' : ''}${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}</div>
   <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Maiusc+H">Nascondi</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
   <p class="hint">Alt+clic su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
 }
@@ -1150,7 +1150,7 @@ function renderInspector() {
   ${n.hole && holeScope(n) ? (() => { const others = S.nodes.filter(x => !x.hole && !x.cut && x.g !== n.g && boxOfNode(x).intersectsBox(boxOfNode(n))); return `<div class="card"${others.length ? ' style="border-color:#f59e0b"' : ''}><div style="font-size:12.5px">Fa parte di un pezzo: fora <b>solo quel pezzo</b>${others.length ? `, non ${others.slice(0, 3).map(x => '«' + esc(x.name) + '»').join(', ')} che attraversa` : ''}.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-act="holeall">Fora tutti i corpi che attraversa</button></div></div>`; })() : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.type === 'mesh' ? '<button class="btn sm" data-act="letters" title="Per le scritte: stacca le lettere dall\'eventuale base e tiene puntini e accenti con la loro lettera">Separa lettere</button>' : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
   <h4>Dividi in due</h4>
   <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
   <h4>Serie lineare</h4>
@@ -1398,68 +1398,6 @@ function separateSel() {
     nb = keep.length; setMulti(keep.map(x => x.id));
   });
   toast(`Separato in ${nb} corpi indipendenti`);
-}
-/* Separa lettere (STL di una scritta): stacca le lettere da un'eventuale base (taglio orizzontale dove la sezione si restringe)
-   e tiene insieme le parti una sopra l'altra nel verso della riga (puntino della i, accenti). Lavora nell'orientamento del mondo:
-   i corpi nuovi hanno rotazione 0 e scala 1. → { base, letters } (geometrie centrate nell'origine del corpo) oppure null */
-function letterSplit(n) {
-  const m = meshStore[n.mid]; if (!m) return null;
-  const g = m.geo.clone().scale(n.p.sx, n.p.sy, n.p.sz).applyQuaternion(quatOf(n));
-  let pcs = [], base = null;
-  if (MF) {
-    const own = [];
-    try {
-      const M = toMF(g, own), bb = M.boundingBox(), z0 = bb.min[2], H = bb.max[2] - z0, N = 60;
-      const area = z => { const cs = M.slice(z), a = cs.area(); cs.delete(); return a; };
-      const A = []; for (let i = 0; i < N; i++) A.push(area(z0 + H * (i + .5) / N));
-      const a0 = A[0], k = A.findIndex(a => a < a0 * .7);
-      if (k > 0 && A.slice(k).every(a => a < a0 * .85)) {   // la sezione si restringe e non torna larga: c'è una base
-        let lo = z0 + H * (k - .5) / N, hi = z0 + H * (k + .5) / N;
-        for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (area(mid) < a0 * .7) hi = mid; else lo = mid; }
-        const [top, bot] = M.splitByPlane([0, 0, 1], hi + Math.max(.002, H * 1e-3)); own.push(top, bot);   // un filo sopra il piano della base: tagliare proprio sulla faccia lascia una pellicola che tiene unite le lettere
-        const T = top.decompose(), B = bot.decompose(); own.push(...T, ...B);
-        const W = (bb.max[0] - bb.min[0]) * (bb.max[1] - bb.min[1]), cover = x => { const b = x.boundingBox(); return (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]) / W; };
-        if (B.length === 1 && cover(B[0]) > .8 && T.length > 1 && T.every(x => cover(x) < .8)) { base = fromMF(bot); pcs = T.map(x => ({ m: x })); }
-      }
-      if (!base) pcs = M.decompose().map(x => { own.push(x); return { m: x }; });
-      pcs.forEach(q => { q.g = fromMF(q.m); q.vol = q.m.volume(); q.g.computeBoundingBox(); q.box = q.g.boundingBox.clone(); delete q.m; });
-    } catch (err) { console.warn('separa lettere', err); pcs = []; base = null; }
-    finally { own.forEach(x => { try { x.delete(); } catch {} }); }
-  }
-  if (!pcs.length) pcs = meshShells(g);
-  const outer = pcs.filter(x => x.vol >= 0), inner = pcs.filter(x => x.vol < 0);   // cavità interne: restano col guscio che le contiene
-  inner.forEach(x => { const host = outer.filter(o => o.box.containsBox(x.box)).sort((p, q) => p.box.getSize(V3()).length() - q.box.getSize(V3()).length())[0]; if (host) (host.kids ||= []).push(x); else outer.push(x); });
-  if (outer.length < 2 && !base) return null;
-  // verso della riga = asse più lungo dell'ingombro delle lettere, «in alto» = il medio, spessore = il più corto
-  const all = new THREE.Box3(); outer.forEach(o => all.union(o.box)); const sz = all.getSize(V3()).toArray(), ax = [0, 1, 2].sort((a, b) => sz[b] - sz[a]), r = ax[0], u = ax[1];
-  const lo = (b, i) => b.min.getComponent(i), hi = (b, i) => b.max.getComponent(i), len = (b, i) => hi(b, i) - lo(b, i), ov = (a, b, i) => Math.min(hi(a, i), hi(b, i)) - Math.max(lo(a, i), lo(b, i));
-  const par = outer.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
-  for (let i = 0; i < outer.length; i++) for (let j = i + 1; j < outer.length; j++) {
-    const a = outer[i].box, b = outer[j].box, small = Math.min(len(a, u), len(b, u)), big = Math.max(len(a, u), len(b, u));
-    if (ov(a, b, r) >= .5 * Math.min(len(a, r), len(b, r)) && ov(a, b, u) <= .15 * small && small <= .5 * big && -ov(a, b, u) <= .8 * big) par[find(i)] = find(j);
-  }
-  const groups = new Map(); outer.forEach((o, i) => { const k = find(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o, ...(o.kids || [])); });
-  const letters = [...groups.values()].map(list => { const gg = list.length > 1 ? mergeGeos(list.map(x => x.g)) : list[0].g; gg.computeBoundingBox(); return gg; })
-    .sort((p, q) => lo(p.boundingBox, r) - lo(q.boundingBox, r) || hi(q.boundingBox, u) - hi(p.boundingBox, u));
-  if (letters.length < 2 && !base) return null;
-  return { base, letters };
-}
-function separateLetters() {
-  const ns = selIds().map(node).filter(x => x?.type === 'mesh'); if (!ns.length) { toast('Scegli prima la scritta importata da STL'); return; }
-  const done = ns.map(n => [n, letterSplit(n)]).filter(([, r]) => r); if (!done.length) { toast('Non trovo lettere da separare: la scritta è un pezzo unico (forse le lettere sono incise o si toccano tra loro)', 4500); return; }
-  let nl = 0, nb = 0;
-  commit(() => {
-    const keep = [];
-    for (const [n, R] of done) {
-      const mk = (g, name) => { g.computeBoundingBox(); const c = g.boundingBox.getCenter(V3()); g.translate(-c.x, -c.y, -c.z); g.computeBoundingBox(); g.computeVertexNormals();
-        const mid = uid(); meshStore[mid] = { geo: g }; const x = cloneNode(n, name); x.mid = mid; x.p = { ...n.p, sx: 1, sy: 1, sz: 1 }; x.rot = [0, 0, 0]; delete x.mods; delete x.wall; delete x.tap;
-        x.pos = [r2(n.pos[0] + c.x), r2(n.pos[1] + c.y), r2(n.pos[2] + c.z)]; return x; };
-      const out = R.letters.map((g, k) => mk(g, `${n.name} · ${k + 1}`)); if (R.base) { out.unshift(mk(R.base, n.name + ' · base')); nb++; }
-      S.nodes.splice(S.nodes.indexOf(n), 1, ...out); keep.push(...out); nl += R.letters.length;
-    }
-    setMulti(keep.filter(x => !/ · base$/.test(x.name)).map(x => x.id));
-  });
-  toast(`${nl} lettere separate${nb ? ' e staccate dalla base' : ''}: trascinale dove vuoi (Alt+clic per sceglierne più di una)`, 4500);
 }
 /* allinea / distribuisci: ogni pezzo si muove intero; riferimento = ingombro della selezione o l'ultimo scelto */
 S.alignLast = store.get('f3alr', false);
@@ -1798,7 +1736,7 @@ $('#insp').addEventListener('click', e => {
     else if (a === 'm-move') { const d = [0, 1, 2].map(i => parseFloat($('#mv' + i).value) || 0); if (d.some(Boolean)) commit(() => moveSet().forEach(x => x.pos = x.pos.map((v, i) => r2(v + d[i])))); }
     else if (t.dataset.al) alignSel(+t.dataset.al[0], +t.dataset.al[1]);
     else if (t.dataset.dist) distributeSel(+t.dataset.dist);
-    else if (a === 'separate') separateSel(); else if (a === 'letters') separateLetters();
+    else if (a === 'separate') separateSel();
     else if (t.dataset.bool) boolOp(t.dataset.bool, boolTarget());
     else if (a === 'm-join') joinSel(); else if (a === 'm-unjoin') unjoinSel(); else if (a === 'm-hole') toggleHoleSel();
     else if (a === 'bed') layOnBed(); else if (a === 'dup') duplicateSel(); else if (a === 'fix') fixImperfections(); else if (a === 'del') deleteSel(); else if (a === 'hide') hideSel();
@@ -1860,7 +1798,6 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'unjoin') commit(() => { unjoin(n); S.level = 'body'; });
   else if (a === 'holeall') { commit(() => { unjoin(n); S.level = 'body'; }); toast('Ora il foro toglie materiale da tutti i corpi che attraversa'); }
   else if (a === 'separate') separateSel();
-  else if (a === 'letters') separateLetters();
   else if (a === 'dup') duplicateSel();
   else if (a === 'mir-x' || a === 'mir-y') { const m = mirrorCopy(n, a.slice(-1)); commit(() => S.nodes.push(m)); }
   else if (a === 'drop') commit(() => dropNodes(moveSet([n.id])));
@@ -2920,7 +2857,6 @@ function openCtx(e) {
       items.push('-');
       if (!many) add('Aggiungi al pezzo…', () => insAct('join'));
       if (ns.some(x => x.g)) add('Separa dal pezzo', unjoinSel);
-      if (ns.some(x => x.type === 'mesh')) { add('Separa le parti dell\'STL', separateSel); add('Separa lettere (scritta)', separateLetters); }
       add('Nascondi (Maiusc+H)', hideSel);
       add('Centra la vista qui', () => { orbit.target.copy(h.point); orbit.update(); invalidate(); });
       items.push('-');
@@ -3104,7 +3040,7 @@ const ACTIONS = [
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
-    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['letters', 'Separa lettere (scritta STL)', separateLetters], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
+    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
     ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
@@ -3268,7 +3204,6 @@ $('#fImp').onchange = async e => {
     const g = new STLLoader().parse(await f.arrayBuffer()); if (g.attributes.uv) g.deleteAttribute('uv'); g.computeBoundingBox();
     const c = g.boundingBox.getCenter(V3()); g.translate(-c.x, -c.y, -c.z); g.computeBoundingBox(); if (!g.attributes.normal) g.computeVertexNormals();
     const mid = uid(); meshStore[mid] = { geo: g }; addBody('mesh', { mid, name: f.name.replace(/\.stl$/i, '').slice(0, 40) }); closeModals(); setView('fit');
-    const nsh = meshShells(g).filter(x => x.vol >= 0).length; if (nsh > 1) toast(`Questo STL ha ${nsh} parti staccate: con «Separa lettere» (o «Separa») le sposti una per una`, 5000);
   } catch { toast('STL non leggibile'); }
 };
 $('#fNew').onclick = () => newProject();
