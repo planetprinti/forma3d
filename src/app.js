@@ -71,7 +71,7 @@ function checkFsel() {
   if (S.fsel.length < 2) S.fsel = [];
 }
 const faceList = () => isMultiFace() ? S.fsel.map(f => ({ n: node(f.id), fid: f.fid })) : S.face && node(S.sel) ? [{ n: node(S.sel), fid: S.face }] : [];
-function restore(str) { const o = JSON.parse(str); S.nodes = o.n; S.sketches = o.k || []; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
+function restore(str) { noBake = true; const o = JSON.parse(str); S.nodes = o.n; S.sketches = o.k || []; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const node = id => S.nodes.find(n => n.id === id);
 const groupOf = n => n?.g ? S.nodes.filter(x => x.g === n.g) : n ? [n] : [];
@@ -986,7 +986,7 @@ function cutsInto(h, x) {
   try { const c = toMF(bakedGeo(h), own).intersect(toMF(bakedGeo(x), own)); own.push(c); r = c.volume() > 1e-3; } catch { r = true; } finally { own.forEach(o => { try { o.delete(); } catch {} }); }
   if (isectCache.size > 600) isectCache.clear(); isectCache.set(k, r); return r;
 }
-function attachHoles() {
+function attachHoles(silent) {
   const got = [];
   for (const h of S.nodes.filter(x => x.hole && !x.cut && !holeScope(x))) {
     const tg = new Map(); S.nodes.forEach(x => { if (!x.hole && !x.cut && cutsInto(h, x)) { const k = x.g || x.id; if (!tg.has(k)) tg.set(k, x); } });
@@ -995,8 +995,30 @@ function attachHoles() {
     got.push([h, [...tg.values()]]);
   }
   const nw = got.filter(([h]) => !attachSeen.has(h.id)); nw.forEach(([h]) => attachSeen.add(h.id));
-  if (nw.length) { const [h, ts] = nw[0]; setTimeout(() => toast(`Il foro «${h.name}» ora fa parte di ${ts.map(x => '«' + x.name + '»').join(', ')}: il materiale tolto sparisce e il foro si sposta col pezzo (lo rivedi con Struttura)`, 5000), 0); }
+  if (nw.length && !silent) { const [h, ts] = nw[0]; setTimeout(() => toast(`Il foro «${h.name}» ora fa parte di ${ts.map(x => '«' + x.name + '»').join(', ')}: il materiale tolto sparisce e il foro si sposta col pezzo (lo rivedi con Struttura)`, 5000), 0); }
   return got.length > 0;
+}
+/* un foro che taglia davvero un pezzo lo «consuma»: il pezzo diventa un nuovo oggetto (mesh con la forma tagliata) e il foro sparisce.
+   Gira in changed() dopo le modifiche dell'utente, non dopo annulla/ripeti o l'apertura di un progetto (noBake). */
+let noBake = false;
+function bakeHoles() {
+  attachHoles(true);
+  const keys = new Set(S.nodes.filter(h => h.hole && !h.cut && !h.hid).map(holeScope).filter(Boolean)), done = [];
+  for (const k of keys) {
+    const ms = S.nodes.filter(x => x.g === k), sol = ms.filter(x => !x.hole && !x.cut && !x.isx);
+    if (!sol.length || ms.some(x => x.hid)) continue;
+    const hs = ms.filter(x => x.hole && !x.cut && sol.some(y => cutsInto(x, y))); if (!hs.length) continue;
+    let geo; try { geo = partGeo(ms.filter(x => !x.hole), ms.filter(x => x.hole), csgEval()).geo; } catch (e) { console.warn(e); continue; }
+    const pos = geo?.getAttribute('position'); if (!pos || pos.count < 12) continue;   // il foro toglie tutto: resta il pezzo «mangiato» da vedere
+    const ids = ms.map(x => x.id), sks = S.sketches.filter(sk => ids.includes(sk.host)).map(sk => [sk, skWorld(sk)]);
+    const wasSel = ids.includes(S.sel) || S.msel.some(id => ids.includes(id));
+    const [n] = bakePiece(ms, geo); delete n.g; n.baked = 1;
+    if (sol.length === 1 && !/ forato$/.test(sol[0].name)) n.name = sol[0].name + ' forato';
+    sks.forEach(([sk, F]) => { sk.host = n.id; sk.f = skLocal(F, n); });
+    if (wasSel) { S.msel = S.msel.filter(id => !ids.includes(id)); S.sel = n.id; S.face = null; S.edges = []; S.fsel = []; if (S.level === 'face' || S.level === 'edge') S.level = 'body'; }
+    done.push([n, hs]);
+  }
+  if (done.length) { const [n, hs] = done[0]; setTimeout(() => toast(`${hs.length > 1 ? 'I fori sono stati applicati' : `Il foro «${hs[0].name}» è stato applicato`}: ora «${n.name}» è un nuovo oggetto già forato (Annulla per tornare indietro)`, 5000), 0); }
 }
 function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => { if (!boxOfNode(h).intersectsBox(pb)) return false; const sc = holeScope(h); return sc ? sc === k : true; }); }
 const partKey = (mem, hs, ev) => (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
@@ -1174,7 +1196,7 @@ function renderInspector() {
     ctx = `${eatenIds.has(n.id) ? `<div class="card" style="border-color:#e5484d"><b>Nel pezzo finito non c'è</b><div style="font-size:12.5px">È tutto dentro ${eatenBy(n).map(h => '«' + esc(h.name) + '»').join(', ') || 'un foro'}: il foro lo toglie per intero. Sposta il corpo o elimina il foro (lo vedi con «Struttura»).</div></div>` : ''}<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
     ${allE.length ? `<h4>Tutti gli spigoli del corpo</h4>${edgeTools('Misura mm', allE.join(','))}` : ''}`;
   }
-  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(n.baked ? 'Oggetto tagliato (forma fissa)' : d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
   ${levelChips(n)}${S.level === 'part' && groupOf(n).length > 1 ? '' : roleSeg([n])}${S.tool === 'scale' ? scaleCard() : ''}${ctx}
   <h4>Dimensioni</h4><div class="grid3">${pKeys.map(k => numF(n.type === 'box' && k === 'r' ? 'Raccordo tutto' : PL[k] || k, 'p.' + k, n.p[k], k === 'n' || k === 'seg' ? 1 : k.startsWith('s') && n.type === 'mesh' ? 0.05 : 0.5)).join('')}</div>
   <h4>Posizione centro (mm)</h4><div class="grid3">${[0, 1, 2].map(i => numF('XYZ'[i], 'pos.' + i, n.pos[i])).join('')}</div>
@@ -1203,7 +1225,8 @@ function renderInspectorSoft() {
   document.querySelectorAll('#insp [data-k^="pos."],#insp [data-k^="rot."]').forEach(inp => { if (document.activeElement !== inp) { const [a, i] = inp.dataset.k.split('.'); inp.value = n[a][i]; } });
 }
 function changed() {
-  attachHoles(); sync(); renderInspector(); renderStats(); scheduleCSG();
+  if (noBake) noBake = false; else bakeHoles();
+  sync(); renderInspector(); renderStats(); scheduleCSG();
   $('#bUndo').disabled = !S.undo.length; $('#bRedo').disabled = !S.redo.length;
   store.set('f3proj', { n: S.nodes.filter(n => n.type !== 'mesh'), k: S.sketches, name: $('#pname').value, pid: S.pid, t: Date.now() });
   $('#sampleNote').style.display = S.isSample ? '' : 'none';
@@ -1337,9 +1360,9 @@ function selPieces() {
   const by = new Map(); selIds().map(node).filter(Boolean).forEach(n => { const k = n.g || n.id; if (!by.has(k)) by.set(k, { key: k, ms: groupOf(n) }); });
   return [...by.values()].map(u => { const m0 = u.ms.find(x => !x.hole && !x.isx) || u.ms[0]; return { ...u, name: u.ms.length > 1 ? 'Pezzo ' + m0.name : m0.name, solid: u.ms.some(x => !x.hole && !x.isx) }; });
 }
-function bakePiece(ms) {   // un pezzo con fori/intersezioni → un solo corpo mesh con la forma risultante
+function bakePiece(ms, geo0) {   // un pezzo con fori/intersezioni → un solo corpo mesh con la forma risultante
   const hs = ms.filter(x => x.hole), mem = ms.filter(x => !x.hole);
-  const { geo } = partGeo(mem, hs, csgEval()); geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3());
+  const geo = geo0 || partGeo(mem, hs, csgEval()).geo; geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3());
   const g = geo.clone().translate(-c.x, -c.y, -c.z); g.deleteAttribute('normal'); g.computeVertexNormals();
   const mid = uid(); meshStore[mid] = { geo: g }; const m0 = mem.find(x => !x.isx) || ms[0];
   const n = { id: uid(), name: (ms.length > 1 ? 'Pezzo ' : '') + m0.name, type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: false, color: m0.color || COLORS[0], mid };
@@ -3797,7 +3820,7 @@ function loadRecord(rec, keepView) {
   S.pid = rec.id; store.set('f3cur', rec.id);
   S.nodes = sanitize(rec.nodes); S.sketches = Array.isArray(rec.sketches) ? rec.sketches : []; S.ref = rec.ref || null; $('#pname').value = rec.name || 'Senza nome';
   S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = !!rec.sample;
-  changed(); if (!keepView) setView('iso');
+  noBake = true; changed(); if (!keepView) setView('iso');
 }
 async function openProject(id) {
   if (id === S.pid) { closeModals(); return; }
@@ -4187,7 +4210,7 @@ S.pid = store.get('f3cur', null) || saved?.pid || null;
 if (saved && Array.isArray(saved.n) && saved.n.length) { saved.n.forEach(x => { if (x && x.g === 'staffa') delete x.g; }); S.nodes = sanitize(saved.n); S.sketches = Array.isArray(saved.k) ? saved.k : []; $('#pname').value = saved.name || 'Pezzo'; S.isSample = false; }
 else { S.nodes = sampleModel(); S.isSample = true; }
 if (narrow.matches) $('#insp').classList.add('min');
-changed(); setView('iso');
+noBake = true; changed(); setView('iso');
 /* la scrivania: riprendo il progetto aperto (con STL e foto, che stanno solo lì); la prima volta ci salvo quello corrente */
 (async () => {
   const rec = S.pid ? await Desk.get(S.pid).catch(() => null) : null;
