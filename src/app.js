@@ -65,6 +65,7 @@ function clearSel() { S.listKeep = false; S.sel = null; S.face = null; S.edges =
 /* più facce: S.fsel = [{id, fid}] (≥ 2, anche di oggetti diversi) con Ctrl+clic; l'ultima è anche S.sel / S.face */
 const isMultiFace = () => S.fsel.length > 1;
 function checkFsel() {
+  if (S.face && node(S.sel)) { let ok; try { const fi = faceInfo(node(S.sel), S.face); ok = !!fi; fi?.og?.dispose(); } catch (e) { ok = false; } if (!ok) { S.face = null; S.fsel = []; if (S.level === 'face') S.level = 'body'; } }   // faccia che non esiste più
   if (!S.fsel.length) return;
   const ok = S.level === 'face' && S.fsel.some(f => f.id === S.sel && f.fid === S.face);
   S.fsel = ok ? S.fsel.filter(f => { const n = node(f.id); return n && faceIds(n).includes(f.fid); }) : [];
@@ -510,11 +511,135 @@ function quadGeo(list) { // list di [a,b,c,d] Vector3
 }
 function sideQuad(P, Q, h, ns, off = 0.03) { const o = V3(ns[0] * off, ns[1] * off, 0); return [V3(P[0], P[1], -h / 2).add(o), V3(Q[0], Q[1], -h / 2).add(o), V3(Q[0], Q[1], h / 2).add(o), V3(P[0], P[1], h / 2).add(o)]; }
 function segNormal(P, Q) { const dx = Q[0] - P[0], dy = Q[1] - P[1], L = Math.hypot(dx, dy) || 1; return [dy / L, -dx / L]; }
+/* ============ facce vere delle mesh (STL, oggetti forati): regioni di triangoli vicini con normali simili ============
+   id 'rp<t>' = faccia piana, 'rc<t>' = superficie curva (t = primo triangolo della regione) */
+const meshFidMap = new Map(), meshFid = (n, fid) => meshFidMap.get(n.mid + '|' + fid) || fid;   // id delle facce dopo una booleana sulla mesh (vecchio → nuovo)
+const meshRegCache = new WeakMap(), mkey = v => `${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`;
+function meshRegions(g) {
+  let R = meshRegCache.get(g); if (R) return R;
+  const pos = g.getAttribute('position'), ix = g.index, T = Math.floor((ix ? ix.count : pos.count) / 3), P = k => V3().fromBufferAttribute(pos, ix ? ix.getX(k) : k);
+  const nrm = new Float32Array(T * 3), area = new Float32Array(T), edges = new Map(), A = V3(), B = V3();
+  for (let t = 0; t < T; t++) {
+    const a = P(3 * t), b = P(3 * t + 1), c = P(3 * t + 2), cr = A.subVectors(b, a).cross(B.subVectors(c, a)), l = cr.length();
+    area[t] = l / 2; if (l > 0) cr.divideScalar(l); nrm[3 * t] = cr.x; nrm[3 * t + 1] = cr.y; nrm[3 * t + 2] = cr.z;
+    const ks = [mkey(a), mkey(b), mkey(c)];
+    for (let e = 0; e < 3; e++) { const k1 = ks[e], k2 = ks[(e + 1) % 3]; if (k1 === k2) continue; const ek = k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1; let L = edges.get(ek); if (!L) edges.set(ek, L = []); L.push(t); }
+  }
+  const par = new Int32Array(T); for (let i = 0; i < T; i++) par[i] = i;
+  const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); };
+  const cosT = Math.cos(16 * D2R), tiny = 1e-7;
+  for (const L of edges.values()) for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const a = L[i], b = L[j]; if (area[a] < tiny || area[b] < tiny) { join(a, b); continue; }
+    if (nrm[3 * a] * nrm[3 * b] + nrm[3 * a + 1] * nrm[3 * b + 1] + nrm[3 * a + 2] * nrm[3 * b + 2] > cosT) join(a, b);
+  }
+  const groups = new Map(); for (let t = 0; t < T; t++) { const r = find(t); let G = groups.get(r); if (!G) groups.set(r, G = []); G.push(t); }
+  const of = new Int32Array(T), list = [], byId = new Map();
+  for (const tris of groups.values()) {
+    const n = V3(); tris.forEach(t => n.add(V3(nrm[3 * t], nrm[3 * t + 1], nrm[3 * t + 2]).multiplyScalar(area[t]))); n.normalize();
+    const planar = tris.every(t => area[t] < tiny || nrm[3 * t] * n.x + nrm[3 * t + 1] * n.y + nrm[3 * t + 2] * n.z > 0.9998);
+    const reg = { id: (planar ? 'rp' : 'rc') + tris[0], tris, planar }; tris.forEach(t => of[t] = list.length); list.push(reg); byId.set(reg.id, reg);
+  }
+  R = { of, list, byId, nrm, area, P }; meshRegCache.set(g, R); return R;
+}
+function meshFaceInfo(n, fid, g) {
+  const R = meshRegions(g), reg = R.byId.get(meshFid(n, fid)); if (!reg) return null;
+  const { nrm, area, P } = R, tn = t => V3(nrm[3 * t], nrm[3 * t + 1], nrm[3 * t + 2]);
+  let big = reg.tris[0]; reg.tris.forEach(t => { if (area[t] > area[big]) big = t; });
+  const arr = [], c = V3(); let A = 0;
+  reg.tris.forEach(t => { const off = tn(t).multiplyScalar(0.03); for (let e = 0; e < 3; e++) { const p = P(3 * t + e); arr.push(p.x + off.x, p.y + off.y, p.z + off.z); c.addScaledVector(p, area[t] / 3); } A += area[t]; });
+  if (A > 0) c.divideScalar(A);
+  const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+  const pos = g.getAttribute('position'), all = i => V3().fromBufferAttribute(pos, i);
+  const basis = nn => { let u = V3(1, 0, 0).addScaledVector(nn, -nn.x); if (u.lengthSq() < 0.05) u = V3(0, 1, 0).addScaledVector(nn, -nn.y); u.normalize(); return [u, V3().crossVectors(nn, u).normalize()]; };
+  const ext = (dir, pts) => { let lo = Infinity, hi = -Infinity; pts.forEach(p => { const d = p.dot(dir); lo = Math.min(lo, d); hi = Math.max(hi, d); }); return [lo, hi]; };
+  const rp = []; reg.tris.forEach(t => { for (let e = 0; e < 3; e++) rp.push(P(3 * t + e)); });
+  if (reg.planar) {
+    const nn = V3(); reg.tris.forEach(t => nn.addScaledVector(tn(t), area[t])); nn.normalize();
+    const [u, v] = basis(nn), [a0, a1] = ext(u, rp), [b0, b1] = ext(v, rp);
+    let lo = Infinity; for (let i = 0; i < pos.count; i++) lo = Math.min(lo, all(i).dot(nn));
+    return { c, n: nn, a: a1 - a0, b: b1 - b0, t: c.dot(nn) - lo, og, edges: [], label: 'Faccia piana' };
+  }
+  // superficie curva: se è un cilindro (foro o perno) trova asse, centro e raggio
+  const n1 = tn(big); let n2 = n1, md = 2; reg.tris.forEach(t => { if (area[t] < 1e-7) return; const d = Math.abs(tn(t).dot(n1)); if (d < md) { md = d; n2 = tn(t); } });
+  const ax = V3().crossVectors(n1, n2); let cyl = null;
+  if (ax.length() > 0.3) {
+    ax.normalize();
+    if (reg.tris.every(t => area[t] < 1e-7 || Math.abs(tn(t).dot(ax)) < 0.08)) {
+      const [u, v] = basis(ax); let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0, N = 0;
+      rp.forEach(p => { const x = p.dot(u), y = p.dot(v), z = x * x + y * y; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; sz += z; N++; });
+      const M3 = new THREE.Matrix3().set(sxx, sxy, sx, sxy, syy, sy, sx, sy, N), det = M3.determinant();
+      if (Math.abs(det) > 1e-9) {
+        const s = V3(-sxz, -syz, -sz).applyMatrix3(M3.clone().invert()), cx = -s.x / 2, cy = -s.y / 2, r = Math.sqrt(Math.max(0, cx * cx + cy * cy - s.z));
+        const [h0, h1] = ext(ax, rp), ctr = u.clone().multiplyScalar(cx).addScaledVector(v, cy).addScaledVector(ax, (h0 + h1) / 2);
+        const inner = reg.tris.reduce((acc, t) => { const q = P(3 * t).sub(ctr); q.addScaledVector(ax, -q.dot(ax)); return acc + tn(t).dot(q) * area[t]; }, 0) < 0;
+        if (r > 0.05 && r < 1e5) cyl = { ax, ctr, r, inner, h: h1 - h0 };
+      }
+    }
+  }
+  const bc = P(3 * big).add(P(3 * big + 1)).add(P(3 * big + 2)).divideScalar(3);
+  if (cyl) return { c: bc, n: n1, a: 2 * cyl.r, b: cyl.h, t: cyl.r, og, edges: [], cyl, label: (cyl.inner ? 'Foro' : 'Superficie cilindrica') + ' ⌀ ' + fmt(2 * cyl.r) };
+  const [u, v] = basis(n1), [a0, a1] = ext(u, rp), [b0, b1] = ext(v, rp);
+  return { c: bc, n: n1, a: a1 - a0, b: b1 - b0, t: 0, og, edges: [], label: 'Faccia curva' };
+}
+/* sposta i vertici della regione (nel sistema del corpo, già scalato) con fn; la mesh nuova va in un nuovo mid (annulla resta possibile) */
+function meshEditRegion(n, fid, fn, pred) {   // pred(v): il vertice sta sulla superficie (prende anche i vertici dei bordi usati solo dalle facce vicine)
+  const g = geoOf(n).g, R = meshRegions(g), reg = R.byId.get(meshFid(n, fid)), src = meshStore[n.mid]?.geo; if (!reg || !src) return false;
+  const keys = new Set(); reg.tris.forEach(t => { for (let e = 0; e < 3; e++) keys.add(mkey(R.P(3 * t + e))); });
+  const on = pred || (v => keys.has(mkey(v)));
+  const s = [n.p.sx, n.p.sy, n.p.sz], out = src.clone(), op = out.getAttribute('position'), v = V3();
+  for (let i = 0; i < op.count; i++) { v.set(op.getX(i) * s[0], op.getY(i) * s[1], op.getZ(i) * s[2]); if (!on(v)) continue; const w = fn(v.clone()); op.setXYZ(i, w.x / s[0], w.y / s[1], w.z / s[2]); }
+  op.needsUpdate = true; if (out.getAttribute('normal')) out.deleteAttribute('normal'); out.computeVertexNormals();
+  const om = n.mid, mid = uid(); meshStore[mid] = { geo: out }; n.mid = mid;
+  for (const [k, v] of [...meshFidMap]) if (k.startsWith(om + '|')) meshFidMap.set(mid + k.slice(om.length), v);   // stessa triangolazione: gli id restano
+  return true;
+}
+function meshPush(n, fid, delta) {
+  const fi = faceInfo(n, fid); if (!fi) return;
+  const R = meshRegions(geoOf(n).g), reg = R.byId.get(meshFid(n, fid)); if (!reg) return;
+  const rp = []; reg.tris.forEach(t => { for (let e = 0; e < 3; e++) rp.push(R.P(3 * t + e)); });
+  if (fid.startsWith('rp')) {
+    const d = Math.max(delta, -(fi.t - 0.2)), nn = fi.n, d0 = fi.c.dot(nn); let u = V3(1, 0, 0).addScaledVector(nn, -nn.x); if (u.lengthSq() < 0.05) u = V3(0, 1, 0).addScaledVector(nn, -nn.y); u.normalize(); const w = V3().crossVectors(nn, u);
+    const ru = rp.map(p => p.dot(u)), rw = rp.map(p => p.dot(w)), u0 = Math.min(...ru) - 1e-3, u1 = Math.max(...ru) + 1e-3, w0 = Math.min(...rw) - 1e-3, w1 = Math.max(...rw) + 1e-3;
+    meshEditRegion(n, fid, v => v.addScaledVector(nn, d), v => { if (Math.abs(v.dot(nn) - d0) > 2e-3) return false; const a = v.dot(u), b = v.dot(w); return a >= u0 && a <= u1 && b >= w0 && b <= w1; }); return;
+  }
+  const c = fi.cyl; if (!c) return;
+  const nr = Math.max(0.2, c.r + (c.inner ? -delta : delta)), h2 = c.h / 2 + 1e-3;
+  if (MF && Math.abs(nr - c.r) > 1e-4) {   // con Manifold: cilindro/anello sottratto o aggiunto (la triangolazione resta pulita)
+    const seg = 96, tool = (ri, ro, hh) => { const pr = ri > 0 ? [[ri, -hh / 2], [ro, -hh / 2], [ro, hh / 2], [ri, hh / 2], [ri, -hh / 2]] : [[0, -hh / 2], [ro, -hh / 2], [ro, hh / 2], [0, hh / 2]];
+      const g = new THREE.LatheGeometry(pr.map(q => new THREE.Vector2(q[0], q[1])), seg); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), c.ax)); g.translate(c.ctr.x, c.ctr.y, c.ctr.z); return g; };
+    const grow = c.inner ? nr > c.r : nr < c.r;   // togli materiale? (foro più largo o perno più sottile)
+    const base = geoOf(n).g, t = c.inner ? (grow ? tool(0, nr, c.h + 0.02) : tool(nr, c.r + 0.05, c.h)) : (grow ? tool(nr, c.r + 0.5, c.h) : tool(0, nr, c.h));
+    const res = grow ? mfBool([base], [t]) : mfBool([base, t]); t.dispose();
+    if (res) {
+      res.computeVertexNormals(); const om = n.mid, mid = uid(); meshStore[mid] = { geo: res }; n.mid = mid; n.p = { sx: 1, sy: 1, sz: 1 };
+      const g2 = geoOf(n).g, R2 = meshRegions(g2); let nf = null;   // ritrova la nuova parete cilindrica
+      for (const r of R2.list) { if (r.planar) continue; const f2 = meshFaceInfo(n, r.id, g2)?.cyl; if (f2 && Math.abs(f2.r - nr) < 0.02 * Math.max(1, nr) && f2.ctr.distanceTo(c.ctr) < 0.05 + c.h / 2) { nf = r.id; break; } }
+      meshRemap(om, mid, R, R2, cur => cur === meshFid({ mid: om }, fid) ? nf : null);
+      return;
+    }
+  }
+  const onCyl = v => { const q = v.clone().sub(c.ctr), al = q.dot(c.ax); if (Math.abs(al) > h2) return false; return Math.abs(q.addScaledVector(c.ax, -al).length() - c.r) < 3e-3 * Math.max(1, c.r); };
+  meshEditRegion(n, fid, v => { const w = v.clone().sub(c.ctr), al = w.dot(c.ax), rad = w.addScaledVector(c.ax, -al), l = rad.length() || 1; return c.ctr.clone().addScaledVector(c.ax, al).addScaledVector(rad, nr / l); }, onCyl);
+}
+/* dopo una booleana sulla mesh: ogni vecchio id di faccia punta alla regione nuova corrispondente (facce piane: stessa normale e stesso piano, la più vicina) */
+function meshPlaneSig(R, reg) {
+  const nn = V3(), c = V3(); let A = 0; reg.tris.forEach(t => { const a = R.area[t]; nn.x += R.nrm[3 * t] * a; nn.y += R.nrm[3 * t + 1] * a; nn.z += R.nrm[3 * t + 2] * a; c.add(R.P(3 * t).add(R.P(3 * t + 1)).add(R.P(3 * t + 2)).multiplyScalar(a / 3)); A += a; });
+  nn.normalize(); if (A > 0) c.divideScalar(A); return { nn, c, d: c.dot(nn) };
+}
+function meshRemap(om, mid, R1, R2, special) {
+  const olds = new Set([...R1.list.map(r => r.id), ...[...meshFidMap.keys()].filter(k => k.startsWith(om + '|')).map(k => k.slice(om.length + 1))]);
+  const sig2 = R2.list.filter(r => r.planar).map(r => [r.id, meshPlaneSig(R2, r)]);
+  for (const s of olds) {
+    const cur = meshFid({ mid: om }, s); let nw = special(cur);
+    if (!nw) { const reg = R1.byId.get(cur); if (reg?.planar) { const a = meshPlaneSig(R1, reg); let best = Infinity; for (const [id, b] of sig2) { if (a.nn.dot(b.nn) < 0.9998 || Math.abs(a.d - b.d) > 2e-3) continue; const dd = a.c.distanceToSquared(b.c); if (dd < best) { best = dd; nw = id; } } } else if (R2.byId.has(cur)) nw = cur; }
+    if (nw && nw !== s) meshFidMap.set(mid + '|' + s, nw);
+  }
+}
 function faceIds(n) {
   const D = geoOf(n).D;
   if (D.k === 'prof') return ['top', 'bot', ...Object.keys(D.ch.list).map(s => 's' + s)];
   if (D.k === 'lathe') return [...('top' in D.corners || 'to' in D.corners ? ['top'] : []), 'bot', 'side', ...(n.type === 'tube' ? ['inner'] : [])];
-  if (D.k === 'mesh') return ['x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
+  if (D.k === 'mesh') return [...meshRegions(geoOf(n).g).list.map(r => r.id), ...[...meshFidMap.keys()].filter(k => k.startsWith(n.mid + '|')).map(k => k.slice(n.mid.length + 1)), 'x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
   return ['surf'];
 }
 const hasGroupSel = (n, fid) => geoOf(n).D.k === 'prof' && /^s\d+$/.test(fid);
@@ -549,7 +674,9 @@ function faceInfo(n, fid) {
     } else {
       o = { c: V3((rb + rt) / 2, 0, 0), n: V3(1, 0, 0), a: 2 * Math.max(rb, rt), b: h, t: (rb + rt) / 2, og: new THREE.CylinderGeometry(rt * 1.004 + 0.02, rb * 1.004 + 0.02, h, 64, 1, true).rotateX(Math.PI / 2), edges: n.type === 'tube' ? ['to', 'bo'] : Object.keys(C), label: 'Superficie laterale' }; }
     if (D.tap) { if (fid === 'side') o.seg = [[rb, 0], [rt, 0]]; else if (fid === 'inner') { const ri = Math.min(p.ri, p.ro - 0.1); o.seg = [[ri, 0], [ri, 0]]; o.inner = true; } tapFace(o, D, (P, z) => V3(P[0], P[1], z)); }
+  } else if (D.k === 'mesh' && fid?.[0] === 'r' && (o = meshFaceInfo(n, fid, g))) {
   } else if (D.k === 'mesh') {
+    if (!/^[xyz][+-]$/.test(fid || '')) return null;   // faccia che non esiste più (mesh rifatta)
     const [sx, sy, sz] = sizeOf(n); const ax = 'xyz'.indexOf(fid[0]), s = fid[1] === '+' ? 1 : -1, dims = [sx, sy, sz];
     const c = V3(); c.setComponent(ax, s * dims[ax] / 2); const nn = V3(); nn.setComponent(ax, s); const bd = dims.slice(); bd[ax] = 0.15; const ip = [0, 1, 2].filter(i => i !== ax);
     o = { c, n: nn, a: dims[ip[0]], b: dims[ip[1]], t: dims[ax], og: new THREE.BoxGeometry(...bd).translate(c.x, c.y, c.z), edges: [] };
@@ -622,6 +749,7 @@ function faceFromHit(n, hit) {
     if (n.type === 'tube' && lp.x * ln.x + lp.y * ln.y < 0) return 'inner';
     return 'side';
   }
+  if (D.k === 'mesh' && hit.faceIndex != null && (hit.object.geometry === geoOf(n).g || hit.object === m)) { const R = meshRegions(hit.object.geometry), r = R.list[R.of[hit.faceIndex]]; if (r) return r.id; }
   if (D.k === 'mesh') { const v = [ln.x, ln.y, ln.z]; let i = 0; for (let k = 1; k < 3; k++) if (Math.abs(v[k]) > Math.abs(v[i])) i = k; return 'xyz'[i] + (v[i] >= 0 ? '+' : '-'); }
   return 'surf';
 }
@@ -639,7 +767,7 @@ function recenterExtrude(n) {
   if (Math.abs(cx) < 1e-3 && Math.abs(cy) < 1e-3) return; n.pts = n.pts.map(q => [r2(q[0] - cx), r2(q[1] - cy)]);
   const w = V3(cx, cy, 0).applyQuaternion(quatOf(n)); n.pos = n.pos.map((v, i) => r2(v + w.getComponent(i)));
 }
-function canPush(n, fid) { if (!fid) return false; if (n.type === 'wedge' && fid === 'sides') return false; return n.type !== 'torus' || fid === 'surf'; }
+function canPush(n, fid) { if (!fid) return false; if (n.type === 'mesh' && /^rc/.test(fid)) return !!faceInfo(n, fid)?.cyl; if (n.type === 'wedge' && fid === 'sides') return false; return n.type !== 'torus' || fid === 'surf'; }
 function pushPull(n, fid, delta) {
   const p = n.p, fi = faceInfo(n, fid), nl = fi.n.clone();
   const grow = (key, shift = true, min = 0.2) => { const cur = p[key], nv = Math.max(min, cur + delta), act = nv - cur; p[key] = r2(nv); if (shift) shiftLocal(n, nl, act / 2); return act; };
@@ -673,7 +801,7 @@ function pushPull(n, fid, delta) {
       else grow('h'); break;
     case 'sphere': grow('r', false); break;
     case 'torus': grow('r', false); break;
-    case 'mesh': { const ax = 'xyz'.indexOf(fid[0]), key = 's' + fid[0], cur = sizeOf(n)[ax], nv = Math.max(0.2, cur + delta); p[key] = p[key] * nv / cur; shiftLocal(n, nl, (nv - cur) / 2); break; }
+    case 'mesh': { if (fid[0] === 'r') { meshPush(n, fid, delta); break; } const ax = 'xyz'.indexOf(fid[0]), key = 's' + fid[0], cur = sizeOf(n)[ax], nv = Math.max(0.2, cur + delta); p[key] = p[key] * nv / cur; shiftLocal(n, nl, (nv - cur) / 2); break; }
     default: return false;
   }
   return true;
@@ -1184,7 +1312,7 @@ function renderInspector() {
     <p class="hint">Ctrl+clic su un'altra faccia la aggiunge, su una già scelta la toglie; clic sul vuoto o Esc per ricominciare. ${allPush ? 'La freccia blu sposta tutte le facce della stessa misura; Sposta, Ruota, Ridimensiona e le frecce della tastiera agiscono su tutti gli oggetti coinvolti.' : ''}</p></div>`;
   } else if (S.face) {
     const fi = faceInfo(n, S.face); const push = canPush(n, S.face), dfm = canDeform(n, S.face);
-    ctx = `<div class="card"><b>${esc(fi.label)}</b><span style="font-size:12.5px">${fi.group ? `perimetro ${fmt(fi.a)} mm · altezza ${fmt(fi.b)} mm` : `${fmt(fi.a)} × ${fmt(fi.b)} mm · spessore ${fmt(fi.t)} mm`}</span>
+    ctx = `<div class="card"><b>${esc(fi.label)}</b><span style="font-size:12.5px">${fi.cyl ? `⌀ ${fmt(2 * fi.cyl.r)} mm · ${fi.cyl.inner ? 'profondità' : 'altezza'} ${fmt(fi.cyl.h)} mm` : fi.label === 'Faccia curva' ? `${fmt(fi.a)} × ${fmt(fi.b)} mm` : fi.group ? `perimetro ${fmt(fi.a)} mm · altezza ${fmt(fi.b)} mm` : `${fmt(fi.a)} × ${fmt(fi.b)} mm · spessore ${fmt(fi.t)} mm`}</span>
     ${dfm ? `<div class="seg" style="margin-top:8px"><button data-dfm="0" class="${S.deform ? '' : 'on'}" title="La freccia sposta la faccia (allunga o accorcia il corpo)">Sposta faccia</button><button data-dfm="1" class="${S.deform ? 'on' : ''}" title="Cambia le misure solo di questa faccia: quella opposta resta uguale">Deforma faccia</button></div>` : ''}
     ${dfm && S.deform ? deformCard(n, S.face) : push ? `<div class="row" style="margin-top:8px;align-items:flex-end"><div class="fld" style="width:84px"><label>Sposta di mm</label><input type="number" inputmode="decimal" step="0.5" id="ppv" value="1"></div>
     <button class="btn sm" data-pp="-">−</button><button class="btn sm" data-pp="+">+</button><button class="btn sm pri" data-pp="go">Applica</button></div>` : ''}
@@ -1879,6 +2007,7 @@ function setLevel(n, lv) {
 
 /* ============ strumenti ============ */
 function setTool(t, force) {
+  if (S.tool === 'sketch' && !force && !SKD.need && (t === 'move' || t === 'rotate')) { skSetMode(t === 'rotate' ? 'rot' : 'sel'); return; }   // nello schizzo Sposta/Ruota della barra laterale agiscono sulle forme
   if (S.tool === 'sketch' && t !== 'sketch' && !force && skDirty()) { askSketchExit(t); return; }
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
@@ -1913,7 +2042,7 @@ if (skOpt.mode === 'curve') skOpt.mode = 'line';   // Retta e Curva ora sono un 
 const saveSkOpt = () => { const { dir, op, ...o } = skOpt; store.set('f3sk', o); };
 const skW = (x, y, lift = 0.1) => SK.o.clone().addScaledVector(SK.u, x).addScaledVector(SK.v, y).addScaledVector(SK.n, lift);
 const add2 = (a, b) => [a[0] + b[0], a[1] + b[1]], sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]], len2 = a => Math.hypot(a[0], a[1]);
-const PLANAR = fid => !!fid && fid !== 'sides' && !['side', 'inner', 'surf'].includes(fid);
+const PLANAR = fid => !!fid && fid !== 'sides' && !['side', 'inner', 'surf'].includes(fid) && !/^rc/.test(fid);
 const SK_MATS = {
   seg: new THREE.LineBasicMaterial({ color: 0xfacc15, depthTest: false }),
   path: new THREE.LineBasicMaterial({ color: 0x2f6bff, depthTest: false }), loop: new THREE.LineBasicMaterial({ color: 0x5b7fd0, depthTest: false, transparent: true, opacity: .8 }), handle: new THREE.LineBasicMaterial({ color: 0x8fb0ff, depthTest: false }),
@@ -2130,7 +2259,7 @@ function drawSketch() {
   const N = SKD.pts.length, NL = SKD.loops.length, shp = SHAPES[skOpt.mode];
   $('#skInfo').textContent = SKD.trace ? 'Tocca la forma da ricalcare sulla foto' : SKD.cal && SKD.cal.length < 2 ? 'Tocca due punti sulla foto per calibrare la scala' : SKD.pick ? 'Tocca una faccia piana di un pezzo' :
     skOpt.mode === 'meas' ? (SKD.meas?.length === 2 ? 'Misura fatta · clic per una nuova misura' : SKD.meas ? 'Clic sul secondo punto' : 'Misura: clic sul primo punto (si aggancia ai punti)') : (shp ? `${shp.t}: trascina${skOpt.mode === 'rect' || skOpt.mode === 'ellipse' ? ' · Maiusc = uguali, Alt = dal centro' : ''}`
-      : skOpt.mode === 'sel' ? (skMsel().length ? `${skMsel().length} ${skMsel().length > 1 ? 'forme scelte' : 'forma scelta'} · trascina per spostare, maniglie per ridimensionare e ruotare` : 'Clic su una forma · Maiusc+clic = aggiungi · trascina nel vuoto = riquadro') : N && !SKD.closed ? `${N} punti${N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'line' ? 'Clic = punto · clic e trascina = curva' : skOpt.mode === 'spline' ? 'Clic per i punti: la curva passa morbida per ognuno' : 'Clic per aggiungere punti')
+      : skOpt.mode === 'rot' ? (skMsel().length ? 'Trascina per ruotare attorno al punto arancione · Maiusc = scatti di 15°' : 'Ruota: clic sulla forma da ruotare, poi trascina') : skOpt.mode === 'sel' ? (skMsel().length ? `${skMsel().length} ${skMsel().length > 1 ? 'forme scelte' : 'forma scelta'} · trascina per spostare, maniglie per ridimensionare e ruotare` : 'Clic su una forma · Maiusc+clic = aggiungi · trascina nel vuoto = riquadro') : N && !SKD.closed ? `${N} punti${N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'line' ? 'Clic = punto · clic e trascina = curva' : skOpt.mode === 'spline' ? 'Clic per i punti: la curva passa morbida per ognuno' : 'Clic per aggiungere punti')
     + (NL ? ` · ${NL + (N ? 1 : 0)} contorni` : '') + ' · ' + SK.label;
   document.querySelectorAll('[data-skm]').forEach(b => b.classList.toggle('on', b.dataset.skm === skOpt.mode));
   { const ns = skMsel().length, bar = $('#skSelBar'); if (bar) { bar.style.display = ns || (skClip && skOpt.mode === 'sel') ? '' : 'none'; bar.querySelectorAll('[data-ska]').forEach(b => { const k = b.dataset.ska; b.disabled = k === 'paste' ? !skClip : ['union', 'sub', 'isect'].includes(k) ? ns < 2 : !ns; }); } }
@@ -2500,6 +2629,13 @@ function skBool(kind) {   // union | sub | isect fra le forme chiuse scelte
 /* trascinamento con lo strumento Seleziona */
 function skSelDown(e, q0, at) {
   const sel = skMsel(), add = e.shiftKey || e.altKey;
+  if (skOpt.mode === 'rot') {   // Ruota: trascina attorno al centro delle forme scelte (clic su una forma la sceglie)
+    const L = skShapeHit(e, q0);
+    if (L && add) { SKD.ms = SKD.ms.includes(L.pts) ? SKD.ms.filter(p => p !== L.pts) : [...SKD.ms, L.pts]; skDrag = { kind: 'none', ...at }; skChanged(); return true; }
+    if (L && !SKD.ms.includes(L.pts)) { SKD.ms = [L.pts]; skChanged(); }
+    const s2 = skMsel(); if (!s2.length) { toast('Clic sulla forma da ruotare (Maiusc+clic per sceglierne più di una)'); skDrag = { kind: 'none', ...at }; return true; }
+    skDrag = { kind: 'xf', h: 'rot', q0, ...at, snap: skState(), box: skLoopsBox(s2), refs: s2.map(X => X.pts), orig: s2.map(X => JSON.parse(JSON.stringify(X.pts))) }; return true;
+  }
   if (sel.length) { const h = skHandleHit(e, skLoopsBox(sel)); if (h) { skDrag = { kind: 'xf', h, q0, ...at, snap: skState(), box: skLoopsBox(sel), refs: sel.map(L => L.pts), orig: sel.map(L => JSON.parse(JSON.stringify(L.pts))) }; return true; } }
   const L = skShapeHit(e, q0);
   if (L && !add && skSelLast.p === L.pts && Date.now() - skSelLast.t < 420) {   // doppio clic su una forma: la modifichi punto per punto
@@ -2556,6 +2692,7 @@ function skDrawSel() {   // forme scelte: contorno azzurro spesso, riquadro trat
   const sel = skMsel(); if (!sel.length) return;
   const seg = []; sel.forEach(L => { const P = skPoly(L.closed, L.pts, L.closed), M = L.closed ? P.length : P.length - 1; for (let i = 0; i < M; i++) { const a = P[i], b = P[(i + 1) % P.length]; seg.push(...skW(a[0], a[1], 0.18).toArray(), ...skW(b[0], b[1], 0.18).toArray()); } });
   const g = new LineSegmentsGeometry(); g.setPositions(seg); const ls = new LineSegments2(g, skSelMat); ls.renderOrder = 999; skGroup.add(ls);
+  if (skOpt.mode === 'rot') { const b = skLoopsBox(sel), c = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], rr = camDist() * 0.006; skGroup.add(marker(skW(c[0], c[1], 0.25), rr * 1.4, M.orange, 999)); return; }
   if (skOpt.mode !== 'sel') return;
   const b = skLoopsBox(sel), hs = skHandles(b), rr = camDist() * 0.0055;
   const box = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([hs.nw, hs.ne, hs.se, hs.sw].map(p => skW(p[0], p[1], 0.2))), SK_MATS.rubber); box.computeLineDistances(); box.renderOrder = 998; skGroup.add(box);
@@ -2577,7 +2714,7 @@ function skPointerDown(e) {
   const q0 = skPlanePt(e); if (!q0) return false;
   if (Date.now() - skLastTap.tog < 280) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
   const at = { x: e.clientX, y: e.clientY, moved: false }, drawing = !SKD.closed && SKD.pts.length > 0;
-  if (skOpt.mode === 'sel') return skSelDown(e, q0, at);
+  if (skOpt.mode === 'sel' || skOpt.mode === 'rot') return skSelDown(e, q0, at);
   const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, ...at, snap: skState() }; return true; }
   if (!drawing) {   // un altro contorno: diventa quello attivo (non mentre se ne traccia uno: il clic aggiunge un punto)
@@ -2957,7 +3094,7 @@ function renderSketchPanel(el) {
   const fld = (lab, id, val, step = 0.5) => `<div class="fld"><label>${lab}</label><input type="number" inputmode="decimal" step="${step}" id="${id}" value="${esc(val)}"></div>`;
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${SKD.edit ? 'Modifica schizzo' : 'Schizzo'}</h3><div class="sub" style="margin:0">Piano: ${esc(SK.label)}</div></div><button class="ib" data-skact="exit" title="Esci dallo schizzo"><svg class="ic"><use href="#i-x"/></svg></button></div>
   ${SKD.edit ? '' : `<div class="row" style="margin-top:8px"><button class="btn sm ${SKD.pick ? 'pri' : ''}" data-skact="pick">Cambia faccia…</button></div><details style="margin-top:4px"><summary style="font-size:12.5px;cursor:pointer;color:var(--mute)">Piani base</summary>${planeBtns}</details>`}
-  <p class="hint">${skOpt.mode === 'sel' ? '<b>Seleziona</b>: scegli le forme da spostare, ridimensionare, ruotare, copiare o unire.' : skOpt.mode === 'meas' ? '<b>Misura</b>: clic su due punti.' : SHAPES[skOpt.mode] ? `<b>${SHAPES[skOpt.mode].t}</b>: trascina sul piano per disegnarlo, un clic lo inserisce con le misure qui sotto.` : skOpt.mode === 'spline' ? '<b>Spline</b>: clic per i punti, la curva passa morbida per ognuno (maniglie automatiche).' : '<b>Linea</b>: clic = punto ad angolo, <b>clic e trascina</b> = punto curvo; tocca il primo punto per chiudere.'} <b>Premi su un lato e trascinalo</b> per piegarlo in curva (doppio clic = curva ↔ dritto); trascina i punti per spostarli; Alt+trascina un lato = sposta il contorno; Maiusc = angoli a 15°.${SKD.edit ? '' : ' Più contorni: quelli dentro un altro diventano fori.'}</p>
+  <p class="hint">${skOpt.mode === 'rot' ? '<b>Ruota</b>: clic su una forma (Maiusc+clic per aggiungerne), poi trascina per ruotarla attorno al suo centro; Maiusc = scatti di 15°. Per un angolo esatto usa «Ruota °» qui sotto.' : skOpt.mode === 'sel' ? '<b>Sposta</b>: scegli le forme da spostare, ridimensionare, ruotare, copiare o unire.' : skOpt.mode === 'meas' ? '<b>Misura</b>: clic su due punti.' : SHAPES[skOpt.mode] ? `<b>${SHAPES[skOpt.mode].t}</b>: trascina sul piano per disegnarlo, un clic lo inserisce con le misure qui sotto.` : skOpt.mode === 'spline' ? '<b>Spline</b>: clic per i punti, la curva passa morbida per ognuno (maniglie automatiche).' : '<b>Linea</b>: clic = punto ad angolo, <b>clic e trascina</b> = punto curvo; tocca il primo punto per chiudere.'} <b>Premi su un lato e trascinalo</b> per piegarlo in curva (doppio clic = curva ↔ dritto); trascina i punti per spostarli; Alt+trascina un lato = sposta il contorno; Maiusc = angoli a 15°.${SKD.edit ? '' : ' Più contorni: quelli dentro un altro diventano fori.'}</p>
   <h4>Punto preciso (mm, sul piano)</h4>
   <div class="grid3">${fld('X', 'skX', store.get('f3skX', 0))}${fld('Y', 'skY', store.get('f3skY', 0))}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="addpt">Aggiungi</button></div></div>
   <div class="grid3" style="margin-top:6px">${fld('Lunghezza', 'skL', store.get('f3skL', 10))}${fld('Angolo °', 'skA', store.get('f3skA', 0), 15)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="addseg" ${N ? '' : 'disabled'}>Segmento</button></div></div>
@@ -2972,8 +3109,8 @@ function renderSketchPanel(el) {
     if (ns) return `<div class="card" style="border-color:#22d3ee"><b>${ns > 1 ? ns + ' forme scelte' : '1 forma scelta'}</b>
     <div class="row" style="margin-top:6px">${B('copy', 'Copia', '', 'Ctrl+C')}${B('cut', 'Taglia', '', 'Ctrl+X')}${skClip ? B('paste', 'Incolla', '', 'Ctrl+V') : ''}${B('dup', 'Duplica', '', 'Ctrl+D')}${B('del', 'Elimina', 'red', 'Canc')}</div>
     ${ns > 1 ? `<div class="row" style="margin-top:6px">${B('union', 'Unisci', 'pri', 'Le forme diventano una sola')}${B('sub', 'Sottrai', '', 'La prima forma scelta viene tagliata dalle altre')}${B('isect', 'Interseca', '', 'Resta solo la parte in comune')}</div>` : ''}
-    <p class="hint" style="margin:6px 0 0">${skOpt.mode === 'sel' ? 'Trascina dentro il riquadro per spostare; i quadratini ridimensionano (Maiusc = in proporzione, Alt = dal centro); il pallino arancione ruota (Maiusc = scatti di 15°). Maiusc+clic aggiunge o toglie una forma. Doppio clic su una forma = modifica i punti.' : 'Premi V (Seleziona) per spostare, ridimensionare e ruotare col mouse.'}${ns > 1 ? ' <b>Sottrai</b>: la prima forma scelta viene tagliata dalle altre.' : ''}</p></div>`;
-    return skOpt.mode === 'sel' ? `<div class="card"><b>Seleziona</b><div style="font-size:12.5px;line-height:1.45;margin-top:4px">Clic su una forma per sceglierla, <b>Maiusc+clic</b> per aggiungerne altre, trascina nel vuoto per prenderle con un riquadro. Ctrl+A = tutte.</div>${skClip ? `<div class="row" style="margin-top:6px">${B('paste', 'Incolla', 'pri', 'Ctrl+V')}</div>` : ''}</div>` : ''; })()}
+    <p class="hint" style="margin:6px 0 0">${skOpt.mode === 'rot' ? 'Trascina in qualsiasi punto per ruotare attorno al punto arancione (Maiusc = scatti di 15°).' : skOpt.mode === 'sel' ? 'Trascina dentro il riquadro per spostare; i quadratini ridimensionano (Maiusc = in proporzione, Alt = dal centro); il pallino arancione ruota (Maiusc = scatti di 15°). Maiusc+clic aggiunge o toglie una forma. Doppio clic su una forma = modifica i punti.' : 'Premi V (Sposta) per spostare, ridimensionare e ruotare col mouse, O (Ruota) per ruotare.'}${ns > 1 ? ' <b>Sottrai</b>: la prima forma scelta viene tagliata dalle altre.' : ''}</p></div>`;
+    return skOpt.mode === 'sel' ? `<div class="card"><b>Sposta</b><div style="font-size:12.5px;line-height:1.45;margin-top:4px">Clic su una forma per sceglierla, <b>Maiusc+clic</b> per aggiungerne altre, trascina nel vuoto per prenderle con un riquadro. Ctrl+A = tutte.</div>${skClip ? `<div class="row" style="margin-top:6px">${B('paste', 'Incolla', 'pri', 'Ctrl+V')}</div>` : ''}</div>` : ''; })()}
   ${N > 1 || skMsel().length ? `<h4>${skMsel().length ? 'Trasforma le forme scelte' : 'Contorno attivo'}</h4><div class="row"><button class="btn sm" data-skact="lp-mx" title="Specchia a sinistra/destra">Specchia ↔</button><button class="btn sm" data-skact="lp-my" title="Specchia sopra/sotto">Specchia ↕</button><button class="btn sm" data-skact="lp-rot">Ruota 90°</button><button class="btn sm" data-skact="lp-center" title="Al centro della faccia">Centra</button>${SKD.closed ? '<button class="btn sm" data-skact="lp-dup">Duplica</button>' : ''}</div>
    <div class="card" style="margin-top:6px"><b>Sposta, ruota, scala, copia (misure esatte)</b>
    <div class="grid3" style="margin-top:6px">${fld('ΔX mm', 'skTX', store.get('f3skTX', 10))}${fld('ΔY mm', 'skTY', store.get('f3skTY', 0))}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="tmove">Sposta</button></div></div>
@@ -2992,7 +3129,7 @@ function renderSketchPanel(el) {
   <p class="hint">${P ? `Contorno attivo: ${N} punti · perimetro ${fmt(polyLen(P, true))} mm · area ${fmt(Math.abs(polyArea(P)) / 100)} cm²${SKD.closed ? '' : ' · verrà chiuso automaticamente'}${selfCross(P) ? ' · <b style="color:#e5484d">si incrocia (punti rossi): verrà diviso nelle sue parti</b>' : ''}` : 'Disegna almeno 3 punti o inserisci una forma.'}${its.length > 1 ? ` · ${its.length} contorni: ${its.length - nh} ${its.length - nh === 1 ? 'solido' : 'solidi'}${nh ? `, ${nh} ${nh === 1 ? 'foro' : 'fori'}${skOpt.op === 'cut' ? ' (ignorati nello scasso)' : ''}` : ''}` : ''}</p>
   <div class="row" style="margin-top:8px"><button class="btn pri" data-skact="finish" style="flex:1" ${its.length ? '' : 'disabled'}>${SKD.edit ? 'Aggiorna solido' : 'Crea solido 3D'}</button><button class="btn" data-skact="undo">Annulla</button></div>`;
 }
-function skSetMode(m) { if (m === 'curve') m = 'line'; if (m !== 'sel') SKD.ms = []; else { SKD.sel = -1; SKD.seg = -1; } SKD.meas = null; skOpt.mode = m; if (SHAPES[m]) skOpt.shape = m; saveSkOpt(); clearGroup(skHover); labels.sk = null; skChanged(); }
+function skSetMode(m) { if (m === 'curve') m = 'line'; if (m !== 'sel' && m !== 'rot') SKD.ms = []; else { SKD.sel = -1; SKD.seg = -1; } SKD.meas = null; skOpt.mode = m; if (SHAPES[m]) skOpt.shape = m; saveSkOpt(); clearGroup(skHover); labels.sk = null; skChanged(); }
 function sketchPanelChange(t) {
   const v = parseFloat(t.value);
   if (t.id === 'refFile') {
@@ -3436,7 +3573,8 @@ function dims3d() {
         out.push({ key: 'fa', at: Wl(c.clone().addScaledVector(up, -(b / 2 + off))), text: fmt(di.a), val: r2(di.a), tip: 'Larghezza della faccia: clic per scriverla', set: v => apply({ ...di, a: v }) });
         out.push({ key: 'fb', at: Wl(c.clone().addScaledVector(tg, di.a / 2 + off)), text: fmt(b), val: r2(b), tip: (top ? 'Profondità' : 'Altezza') + ' della faccia: clic per scriverla', set: v => apply({ ...di, b: v }) });
       }
-    } else if (fi.a > 0 && !round) out.push({ key: 'fs', at: Wl(c), cls: 'ro', text: `${fmt(fi.a)} × ${fmt(fi.b)}`, tip: fi.group ? 'Perimetro × altezza delle pareti' : 'Misure della faccia' });
+    } else if (fi.a > 0 && !round && !fi.cyl && fi.label !== 'Faccia curva') out.push({ key: 'fs', at: Wl(c), cls: 'ro', text: `${fmt(fi.a)} × ${fmt(fi.b)}`, tip: fi.group ? 'Perimetro × altezza delle pareti' : 'Misure della faccia' });
+    if (fi.cyl && canPush(n, fid)) { const cy = fi.cyl; out.push({ key: 'ft', at: Wl(c.clone().addScaledVector(nl, off)), cls: 'thk', text: '⌀ ' + fmt(2 * cy.r), val: r2(2 * cy.r), tip: (cy.inner ? 'Diametro del foro' : 'Diametro') + ': clic per scriverlo', set: v => { if (!(v > 0.3)) return; const d = (v / 2 - cy.r) * (cy.inner ? -1 : 1); commit(() => pushPull(n, fid, d)); } }); return out; }
     if (fi.t > 0 && !fi.group && canPush(n, fid) && faceIds(n).includes(fid)) {
       const rad = fid === 'side' || fid === 'surf', lab = rad ? 'R ' : fid === 'inner' ? 'parete ' : top ? '↕ ' : '⟂ ';
       out.push({ key: 'ft', at: Wl(rad || fid === 'inner' ? c.clone().addScaledVector(nl, off) : c.clone().addScaledVector(nl, -fi.t / 2)), cls: 'thk', text: lab + fmt(fi.t), val: r2(fi.t),
@@ -3656,7 +3794,7 @@ addEventListener('keydown', e => {
     if (k === 'escape' && skMsel().length) { SKD.ms = []; skChanged(); return; }
     if (k === 'enter') { finishSketch(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); skDeletePoint(); return; }
-    const km = { v: 'sel', l: 'line', b: 'line', s: 'spline', r: 'rect', c: 'circle', e: 'ellipse', p: 'poly', t: 'tri', m: 'meas' }[k];
+    const km = { v: 'sel', o: 'rot', l: 'line', b: 'line', s: 'spline', r: 'rect', c: 'circle', e: 'ellipse', p: 'poly', t: 'tri', m: 'meas' }[k];
     if (!e.ctrlKey && !e.metaKey && !e.altKey && km) { skSetMode(km); return; }
     if (k === 'escape' && SKD.need) { setTool('select'); return; }
     if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.seg >= 0 || SKD.cal || SKD.trace)) { SKD.pick = false; SKD.sel = -1; SKD.seg = -1; SKD.cal = null; SKD.trace = false; skChanged(); return; }
