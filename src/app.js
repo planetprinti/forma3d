@@ -991,7 +991,7 @@ function attachHoles() {
   for (const h of S.nodes.filter(x => x.hole && !x.cut && !holeScope(x))) {
     const tg = new Map(); S.nodes.forEach(x => { if (!x.hole && !x.cut && cutsInto(h, x)) { const k = x.g || x.id; if (!tg.has(k)) tg.set(k, x); } });
     if (!tg.size) continue;
-    [...tg.values()].forEach((x, i) => { x.g ||= 'p' + uid().slice(1); if (!i) h.g = x.g; else { const c = cloneNode(h, h.name); c.g = x.g; S.nodes.push(c); } });
+    [...tg.values()].forEach((x, i) => { x.g ||= 'p' + uid().slice(1); if (!i) { h.g = x.g; h.ag = 1; } else { const c = cloneNode(h, h.name); c.g = x.g; c.ag = 1; S.nodes.push(c); } });
     got.push([h, [...tg.values()]]);
   }
   const nw = got.filter(([h]) => !attachSeen.has(h.id)); nw.forEach(([h]) => attachSeen.add(h.id));
@@ -1324,7 +1324,7 @@ function deleteSel() {
   commit(() => { del.forEach(unjoin); S.nodes = S.nodes.filter(x => !del.includes(x)); clearSel(); });
   if (del.length > 1) toast(`${del.length} oggetti eliminati`);
 }
-function toggleHoleSel() { const ns = selIds().map(node).filter(Boolean); if (!ns.length) return; const v = !ns.every(x => x.hole); commit(() => ns.forEach(x => { x.hole = v; if (v) delete x.isx; })); }
+function toggleHoleSel() { const ns = selIds().map(node).filter(Boolean); if (!ns.length) return; const v = !ns.every(x => x.hole); commit(() => ns.forEach(x => { x.hole = v; if (v) delete x.isx; else if (x.ag) { delete x.g; delete x.ag; } })); }
 function joinSel() {   // unisce in un unico pezzo tutti i corpi scelti (solo su richiesta esplicita)
   const ms = selMoveSet(); if (ms.length < 2) return;
   commit(() => { const g = ms.find(x => x.g)?.g || 'p' + uid().slice(1); ms.forEach(x => x.g = g); });
@@ -1493,11 +1493,11 @@ function setRole(role, ids0) {
     const t = plan.find(p => p[1])?.[1]; toast(t ? `Interseca con «${t.name}»: resta solo la parte in comune (in viola in «Struttura»)` : 'Interseca: del pezzo resta solo la parte dentro questo corpo');
     return;
   }
-  commit(() => ns.forEach(n => { n.hole = role === 'hole'; delete n.isx; }));
+  commit(() => ns.forEach(n => { n.hole = role === 'hole'; delete n.isx; if (!n.hole && n.ag) { delete n.g; delete n.ag; } }));   // un foro agganciato da solo che torna solido resta un corpo separato
   toast(role === 'hole' ? (ns.length > 1 ? 'Ora sono fori' : `«${ns[0].name}» ora è un foro`) : (ns.length > 1 ? 'Ora sono solidi' : `«${ns[0].name}» ora è un solido`));
 }
 function joinInto(list, target) { const g = target.g || ('p' + uid().slice(1)); target.g = g; list.forEach(x => x.g = g); }
-function unjoin(n) { const g = n.g; if (!g) return; delete n.g; const rest = S.nodes.filter(x => x.g === g); if (rest.length === 1) delete rest[0].g; }
+function unjoin(n) { const g = n.g; if (!g) return; delete n.g; delete n.ag; const rest = S.nodes.filter(x => x.g === g); if (rest.length === 1) delete rest[0].g; }
 function baseOf(n) {
   if (n.type === 'sphere' || n.type === 'torus' || geoOf(n).D.k === 'mesh') { const b = boxOfNode(n); return { wc: V3((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.min.z), wn: V3(0, 0, -1) }; }
   return worldFace(n, bottomFace(n));
@@ -2013,7 +2013,7 @@ function lookAtPlane() {   // vista perpendicolare al piano; su una faccia la in
   camera.position.copy(SK.o).add(SK.n.clone().add(V3(0, -0.002, 0.002)).normalize().multiplyScalar(d)); orbit.update();
 }
 function endSketch() {
-  const ed = SKD.edit; SKD.pts = []; SKD.loops = []; SKD.edit = null; SKD.skid = null; SKD.kHost = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; canvas.style.cursor = ''; skDrag = null; SK = GROUND; labels.sk = null;
+  const ed = SKD.edit; SKD.meas = null; SKD.pts = []; SKD.loops = []; SKD.edit = null; SKD.skid = null; SKD.kHost = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; canvas.style.cursor = ''; skDrag = null; SK = GROUND; labels.sk = null;
   $('#sketchbar').classList.remove('on'); document.body.classList.remove('sketching'); clearGroup(skGroup); clearGroup(skHover); invalidate();
   if (ed) setTimeout(() => changed());   // rimostra il corpo nascosto durante la modifica
 }
@@ -2105,12 +2105,13 @@ function drawSketch() {
   clearGroup(skGroup); invalidate();
   const N = SKD.pts.length, NL = SKD.loops.length, shp = SHAPES[skOpt.mode];
   $('#skInfo').textContent = SKD.trace ? 'Tocca la forma da ricalcare sulla foto' : SKD.cal && SKD.cal.length < 2 ? 'Tocca due punti sulla foto per calibrare la scala' : SKD.pick ? 'Tocca una faccia piana di un pezzo' :
-    (shp ? `${shp.t}: trascina${skOpt.mode === 'rect' || skOpt.mode === 'ellipse' ? ' · Maiusc = uguali, Alt = dal centro' : ''}`
+    skOpt.mode === 'meas' ? (SKD.meas?.length === 2 ? 'Misura fatta · clic per una nuova misura' : SKD.meas ? 'Clic sul secondo punto' : 'Misura: clic sul primo punto (si aggancia ai punti)') : (shp ? `${shp.t}: trascina${skOpt.mode === 'rect' || skOpt.mode === 'ellipse' ? ' · Maiusc = uguali, Alt = dal centro' : ''}`
       : N && !SKD.closed ? `${N} punti${N > 2 ? ' · tocca il primo punto per chiudere' : ''}` : skOpt.mode === 'curve' ? 'Clic e trascina per una curva' : skOpt.mode === 'spline' ? 'Clic per i punti: la curva passa morbida per ognuno' : 'Clic per aggiungere punti')
     + (NL ? ` · ${NL + (N ? 1 : 0)} contorni` : '') + ' · ' + SK.label;
   document.querySelectorAll('[data-skm]').forEach(b => b.classList.toggle('on', b.dataset.skm === skOpt.mode));
   $('#sketchbar').classList.toggle('need', !!SKD.need);
   if (SKD.need) $('#skInfo').textContent = 'Scegli dove disegnare: una faccia piana o il piano di stampa';
+  skBuildDims();
   if (S.tool !== 'sketch' || SKD.need) return;
   if (SK !== GROUND) {
     const ex = SK.ext ? Math.max(...SK.ext) : 0, E = ex ? Math.min(200, Math.max(10, Math.ceil(ex * 0.6 / 5) * 5)) : 40, st = E <= 15 ? 1 : E <= 30 ? 2 : E <= 80 ? 5 : 10, arr = [];
@@ -2121,6 +2122,7 @@ function drawSketch() {
   const r0 = camDist() * 0.0035; skSnapPts.forEach(q => skGroup.add(marker(skW(q[0], q[1]), r0, M.orange, 997)));
   const line = (pts, mat, loop) => { const g = new THREE.BufferGeometry().setFromPoints(pts.map(p => skW(p[0], p[1], 0.15))); const l = new (loop ? THREE.LineLoop : THREE.Line)(g, mat); l.renderOrder = 998; return l; };
   const rm = refMesh(); if (rm) skGroup.add(rm);
+  if (SKD.meas) { SKD.meas.forEach(q => skGroup.add(marker(skW(q[0], q[1], 0.3), r0 * 2.2, M.orange, 999))); if (SKD.meas.length === 2) skGroup.add(line(SKD.meas, M.lineOrange)); }
   if (SKD.cal) { SKD.cal.forEach(q => skGroup.add(marker(skW(q[0], q[1], 0.25), r0 * 2, M.orange))); if (SKD.cal.length === 2) skGroup.add(line(SKD.cal, M.lineOrange)); }
   const rr = camDist() * 0.006;
   SKD.loops.forEach(L => { skGroup.add(line(skPoly(L.closed, L.pts), SK_MATS.loop, L.closed)); L.pts.forEach(q => skGroup.add(marker(skW(q.p[0], q.p[1], 0.2), rr * 0.6, SK_MATS.hdot))); });
@@ -2291,6 +2293,99 @@ function skLoopAct(a) {
   else if (a === 'center') { const c = skCenterOf(); skXform(v => add2(v, c.map(x => -x)), v => v); }
   else if (a === 'dup') { if (!SKD.closed) { toast('Chiudi prima il contorno'); return; } const ex = Math.max(...SKD.pts.map(q => q.p[0])) - Math.min(...SKD.pts.map(q => q.p[0])), dx = r2(Math.max(2, ex * 0.25 + 2)); const cp = JSON.parse(JSON.stringify(SKD.pts)); cp.forEach(q => q.p[0] = r2(q.p[0] + ex + dx)); skAddLoop(cp); toast('Contorno duplicato a destra: trascinalo dove serve'); }
 }
+/* misure esatte dello schizzo: lunghezza di un lato, angolo in un vertice, inclinazione, ingombro del contorno */
+const skMove = (idx, d) => idx.forEach(j => { const q = SKD.pts[j].p; q[0] = r2(q[0] + d[0]); q[1] = r2(q[1] + d[1]); });
+function skChainAfter(i, d) {   // punti da spostare per allungare il lato i: in un contorno chiuso fino al primo lato parallelo (quello che assorbe la differenza)
+  const N = SKD.pts.length, out = [];
+  if (!SKD.closed) { for (let j = i + 1; j < N; j++) out.push(j); return out; }
+  const l = len2(d) || 1;
+  for (let s = 1; s < N - 1; s++) {
+    const k = (i + s) % N; out.push(k);
+    const e = sub2(SKD.pts[(k + 1) % N].p, SKD.pts[k].p), le = len2(e);
+    if (le > 1e-6 && !skSegCurved(k) && Math.abs((e[0] * d[0] + e[1] * d[1]) / (le * l)) > 0.97) return out;
+  }
+  return [(i + 1) % N];
+}
+function skSetLen(i, L) {
+  const N = SKD.pts.length, A = SKD.pts[i].p, B = SKD.pts[(i + 1) % N].p, d = sub2(B, A), l = len2(d); if (!(L > 0.01) || l < 1e-9) return;
+  skPush(); skMove(skChainAfter(i, d), [d[0] / l * (L - l), d[1] / l * (L - l)]); skChanged();
+}
+function skRotAfter(i, ang) {   // ruota attorno al punto i: contorno aperto = tutto il resto, chiuso = solo il punto seguente
+  const N = SKD.pts.length, c = SKD.pts[i].p, cs = Math.cos(ang), sn = Math.sin(ang), rot = v => [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs];
+  const idx = SKD.closed ? [(i + 1) % N] : Array.from({ length: N - i - 1 }, (_, k) => i + 1 + k);
+  idx.forEach(j => { const q = SKD.pts[j]; q.p = add2(c, rot(sub2(q.p, c))).map(r2); if (!SKD.closed) for (const h of ['i', 'o']) if (q[h]) q[h] = rot(q[h]).map(r2); });
+}
+const skDirAng = v => Math.atan2(v[1], v[0]);
+function skCornerAng(i) {   // angolo nel vertice i (gradi): interno per i contorni chiusi, ≤ 180 per quelli aperti
+  const N = SKD.pts.length, P = SKD.pts[i].p, a1 = skDirAng(sub2(SKD.pts[(i - 1 + N) % N].p, P)), a2 = skDirAng(sub2(SKD.pts[(i + 1) % N].p, P));
+  let g = ((a1 - a2) / D2R % 360 + 360) % 360;
+  if (SKD.closed) { if (polyArea(SKD.pts.map(q => q.p)) < 0) g = 360 - g; } else if (g > 180) g = 360 - g;
+  return g;
+}
+function skSetAngle(i, deg) {
+  if (!(deg > 0.5 && deg < 359.5)) return;
+  const cur = skCornerAng(i); let dlt = (cur - deg) * D2R;
+  const N = SKD.pts.length, P = SKD.pts[i].p, a1 = skDirAng(sub2(SKD.pts[(i - 1 + N) % N].p, P)), a2 = skDirAng(sub2(SKD.pts[(i + 1) % N].p, P));
+  if (SKD.closed) { if (polyArea(SKD.pts.map(q => q.p)) < 0) dlt = -dlt; }
+  else if (((a1 - a2) / D2R % 360 + 360) % 360 > 180) dlt = -dlt;
+  skPush(); skRotAfter(i, dlt); skChanged();
+}
+function skSetIncl(i, deg) {   // inclinazione del lato i rispetto all'asse X del piano
+  const N = SKD.pts.length, d = sub2(SKD.pts[(i + 1) % N].p, SKD.pts[i].p); if (len2(d) < 1e-9) return;
+  skPush(); skRotAfter(i, deg * D2R - skDirAng(d)); skChanged();
+}
+function skBox(P = skPoly(SKD.closed)) { const xs = P.map(p => p[0]), ys = P.map(p => p[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; }
+function skSetSize(ax, v) {   // ingombro del contorno attivo in X (0) o Y (1), scala attorno al centro
+  const b = skBox(), cur = ax ? b.y1 - b.y0 : b.x1 - b.x0; if (!(v > 0.01) || cur < 1e-6) return;
+  const k = v / cur, f = w => ax ? [w[0], w[1] * k] : [w[0] * k, w[1]];
+  skXform(f, f);
+}
+function skTransform(o) {   // o = { dx, dy, rot (gradi), sc (fattore), copies, cx, cy }
+  if (!SKD.pts.length) { toast('Nessun contorno attivo'); return; }
+  if (o.copies) {
+    if (!o.dx && !o.dy) { toast('Scrivi il passo ΔX o ΔY delle copie'); return; }
+    if (!SKD.closed) { toast('Chiudi prima il contorno'); return; }
+    const base = JSON.parse(JSON.stringify(SKD.pts)); skPush();
+    for (let k = 1; k <= o.copies; k++) { skNewLoop(); SKD.pts = base.map(q => ({ ...JSON.parse(JSON.stringify(q)), p: [r2(q.p[0] + o.dx * k), r2(q.p[1] + o.dy * k)] })); SKD.closed = true; }
+    skChanged(); toast(`${o.copies} ${o.copies > 1 ? 'copie' : 'copia'} del contorno`); return;
+  }
+  if (o.rot) { const a = o.rot * D2R, cs = Math.cos(a), sn = Math.sin(a), f = v => [v[0] * cs - v[1] * sn, v[0] * sn + v[1] * cs]; skXform(f, f); }
+  else if (o.sc) { const f = v => [v[0] * o.sc, v[1] * o.sc]; skXform(f, f); }
+  else if (o.dx || o.dy) { skPush(); SKD.pts.forEach(q => { q.p = [r2(q.p[0] + o.dx), r2(q.p[1] + o.dy)]; }); skChanged(); }
+}
+/* quote dello schizzo (etichette cliccabili sul piano): lati dritti, angoli vivi, lato scelto, ingombro dei contorni curvi, misura */
+function skBuildDims() {
+  skDims = [];
+  if (!S.showDims || SKD.need || SKD.pick) return;
+  const N = SKD.pts.length, P = SKD.pts.map(q => q.p), off = camDist() * 0.03, W = (x, y) => skW(x, y, 0.3);
+  if (SKD.meas && SKD.meas.length === 2) { const [a, b] = SKD.meas, d = sub2(b, a); skDims.push({ key: 'msr', at: W((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), cls: 'meas', text: `${fmt(len2(d))} mm · ΔX ${fmt(Math.abs(d[0]))} · ΔY ${fmt(Math.abs(d[1]))} · ${fmt(skDirAng(d) / D2R)}°` }); }
+  if (N < 2) return;
+  const segN = skSegN(), ccw = SKD.closed && polyArea(P) < 0 ? -1 : 1;
+  let curved = false;
+  for (let i = 0; i < segN; i++) {
+    if (skSegCurved(i)) { curved = true; continue; }
+    const A = P[i], B = P[(i + 1) % N], d = sub2(B, A), l = len2(d); if (l < 1e-6) continue;
+    const nx = d[1] / l * ccw, ny = -d[0] / l * ccw;
+    skDims.push({ key: 'l' + i, at: W((A[0] + B[0]) / 2 + nx * off, (A[1] + B[1]) / 2 + ny * off), text: fmt(l), val: r2(l), tip: `Lato ${i + 1}–${(i + 1) % N + 1}: clic per scrivere la lunghezza`, set: v => skSetLen(i, v) });
+    if (i === SKD.seg) skDims.push({ key: 'in' + i, at: W(A[0] + d[0] / l * Math.min(l * 0.3, off * 2) - nx * off, A[1] + d[1] / l * Math.min(l * 0.3, off * 2) - ny * off), cls: 'ang', text: `∠ ${fmt(skDirAng(d) / D2R)}°`, val: r2(skDirAng(d) / D2R), tip: 'Inclinazione del lato rispetto all\'asse X del piano: clic per scriverla', set: v => skSetIncl(i, v) });
+  }
+  if (N <= 40) for (let i = 0; i < N; i++) {
+    if (!SKD.closed && (i === 0 || i === N - 1)) continue;
+    if (N < 3 || skSegCurved(i) || skSegCurved((i - 1 + N) % N)) continue;
+    const g = skCornerAng(i); if (Math.abs(g - 180) < 0.5) continue;
+    if (Math.abs(g - 90) < 0.05 && SKD.sel !== i && SKD.seg !== i && SKD.seg !== (i - 1 + N) % N) continue;   // gli angoli retti si vedono solo scegliendo il punto o un suo lato
+    const C = P[i], u1 = sub2(P[(i - 1 + N) % N], C), u2 = sub2(P[(i + 1) % N], C), l1 = len2(u1), l2 = len2(u2); if (l1 < 1e-6 || l2 < 1e-6) continue;
+    let bx = u1[0] / l1 + u2[0] / l2, by = u1[1] / l1 + u2[1] / l2, bl = Math.hypot(bx, by);
+    if (bl < 1e-6) { bx = -u1[1] / l1; by = u1[0] / l1; bl = 1; }
+    const s = g > 180 ? -1 : 1, r = Math.min(off * 1.3, l1 * 0.45, l2 * 0.45);
+    skDims.push({ key: 'a' + i, at: W(C[0] + s * bx / bl * r, C[1] + s * by / bl * r), cls: 'ang', text: `${fmt(g)}°`, val: r2(g), tip: `Angolo nel punto ${i + 1}: clic per scriverlo`, set: v => skSetAngle(i, v) });
+  }
+  if (curved && N > 1) {
+    const b = skBox();
+    skDims.push({ key: 'bw', at: W((b.x0 + b.x1) / 2, b.y0 - off), cls: 'box', text: `↔ ${fmt(b.x1 - b.x0)}`, val: r2(b.x1 - b.x0), tip: 'Larghezza del contorno: clic per scriverla (scala attorno al centro)', set: v => skSetSize(0, v) });
+    if (b.y1 - b.y0 > 1e-3) skDims.push({ key: 'bh', at: W(b.x1 + off, (b.y0 + b.y1) / 2), cls: 'box', text: `↕ ${fmt(b.y1 - b.y0)}`, val: r2(b.y1 - b.y0), tip: 'Altezza del contorno: clic per scriverla (scala attorno al centro)', set: v => skSetSize(1, v) });
+  }
+}
 function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva non cambia forma)
   const N = SKD.pts.length, A = SKD.pts[i], B = SKD.pts[(i + 1) % N], c = skSegCtl(i); skPush(); SKD.seg = -1;
   if (!c) { SKD.pts.splice(i + 1, 0, { p: [0, 1].map(k => r2(A.p[k] + (B.p[k] - A.p[k]) * t)) }); SKD.sel = i + 1; return; }
@@ -2302,7 +2397,7 @@ function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva
 
 /* interazione: premi su un punto/maniglia = trascina; in modalità Curva premi nel vuoto = nuovo punto con maniglie */
 function skPointerDown(e) {
-  if (SKD.cal || SKD.pick || SKD.trace || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
+  if (SKD.cal || SKD.pick || SKD.trace || skOpt.mode === 'meas' || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
   if (Date.now() - skLastTap.tog < 280) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
   const at = { x: e.clientX, y: e.clientY, moved: false }, drawing = !SKD.closed && SKD.pts.length > 0;
@@ -2377,7 +2472,7 @@ function skPointerMove(e) {
   if (e.pointerType === 'mouse' && !e.buttons && SKD.pts.length > 1) {   // cursore: mano sui lati curvi (si piegano), frecce sui dritti (spostano)
     const sg = skNearSeg(e), c = sg ? (skSegCurved(sg.i) && !e.altKey ? 'grab' : 'move') : ''; if (canvas.style.cursor !== c) canvas.style.cursor = c;
   }
-  if (e.pointerType !== 'mouse' || e.buttons || SKD.closed || SKD.pick || !SKD.pts.length) { if (skHover.children.length || labels.sk) { clearGroup(skHover); labels.sk = null; invalidate(); } return; }
+  if (e.pointerType !== 'mouse' || e.buttons || SKD.closed || SKD.pick || skOpt.mode === 'meas' || !SKD.pts.length) { if (skHover.children.length || labels.sk) { clearGroup(skHover); labels.sk = null; invalidate(); } return; }
   const last = SKD.pts[SKD.pts.length - 1], { q, snapped } = skSnap(e, q0, -1, last.p);
   clearGroup(skHover);
   let lo = skOpt.mode === 'curve' ? last.o : null;
@@ -2426,6 +2521,10 @@ function sketchTap(e) {
     toast(n ? 'Questa faccia è curva: scegli una faccia piana' : 'Scegli una faccia piana di un oggetto, o il piano di stampa'); return;
   }
   const q0 = skPlanePt(e); if (!q0) return;
+  if (skOpt.mode === 'meas') {   // misura: due clic (si aggancia ai punti dei contorni), il terzo ricomincia
+    const h = skHit(e), q = h && h.what === 'p' ? SKD.pts[h.i].p.slice() : skSnap(e, q0, -1).q;
+    SKD.meas = !SKD.meas || SKD.meas.length >= 2 ? [q] : [SKD.meas[0], q]; skChanged(false); return;
+  }
   if (SKD.seg >= 0) { SKD.seg = -1; if (SKD.closed) { skChanged(); return; } }
   if (SKD.closed && (SKD.sel >= 0 || SKD.edit)) { SKD.sel = -1; skChanged(); return; }
   skPush(); if (SKD.closed) skNewLoop();   // contorno chiuso: il clic nel vuoto ne comincia un altro
@@ -2683,10 +2782,17 @@ function renderSketchPanel(el) {
   ${sel ? `<div class="card"><b>Punto ${SKD.sel + 1}${sel.a ? ' · curvo automatico' : sel.i || sel.o ? ' · curvo (maniglie libere)' : ' · spigolo'}</b><div class="grid2">${fld('X', 'skPX', sel.p[0])}${fld('Y', 'skPY', sel.p[1])}</div>
    <div class="row" style="margin-top:6px">${sel.a || sel.i || sel.o ? '<button class="btn sm" data-skact="corner">Spigolo vivo</button>' : ''}${sel.a ? '' : `<button class="btn sm" data-skact="smooth">${sel.i || sel.o ? 'Maniglie automatiche' : 'Rendi curvo'}</button>`}<button class="btn sm red" data-skact="delpt">Elimina punto</button></div></div>` : ''}
   ${SKD.seg >= 0 && SKD.seg < skSegN() ? (() => { const i = SKD.seg, A = SKD.pts[i].p, B = SKD.pts[(i + 1) % N].p, cv = skSegCurved(i); return `<div class="card"><b>Lato ${i + 1}–${(i + 1) % N + 1} · ${cv ? 'curvo' : 'dritto, ' + fmt(len2(sub2(B, A))) + ' mm'}</b>
+   ${cv ? '' : `<div class="grid3" style="margin-top:6px">${fld('Lunghezza', 'skSL', r2(len2(sub2(B, A))))}${fld('Inclinazione °', 'skSA', r2(Math.atan2(B[1] - A[1], B[0] - A[0]) / D2R), 5)}<div class="fld"><label>&nbsp;</label><button class="btn sm pri" data-skact="segset">Applica</button></div></div>`}
    <div class="row" style="margin-top:6px">${cv ? '<button class="btn sm" data-skact="segstraight">Raddrizza</button><button class="btn sm" data-skact="segflip">Inverti curva</button>' : '<button class="btn sm" data-skact="segbow">Curva</button>'}<button class="btn sm" data-skact="segmid">Dividi a metà</button><button class="btn sm" data-skact="segpt">Punto qui</button></div>
    <p class="hint" style="margin:6px 0 0">Doppio clic sul lato = curva ↔ dritto. Premi sulla curva e trascina per regolarla (non servono le maniglie).</p></div>`; })() : ''}
   ${sel && !(sel.a || sel.i || sel.o) && N > 2 && (SKD.closed || (SKD.sel > 0 && SKD.sel < N - 1)) ? `<div class="card"><b>Angolo ${SKD.sel + 1}</b><div class="grid3">${fld('Raggio mm', 'skFR', skOpt.fr ?? 2)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="fillet">Raccorda</button></div><div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="chamfer">Smussa</button></div></div></div>` : ''}
-  ${N > 1 ? `<h4>Contorno attivo</h4><div class="row"><button class="btn sm" data-skact="lp-mx" title="Specchia a sinistra/destra">Specchia ↔</button><button class="btn sm" data-skact="lp-my" title="Specchia sopra/sotto">Specchia ↕</button><button class="btn sm" data-skact="lp-rot">Ruota 90°</button><button class="btn sm" data-skact="lp-center" title="Al centro della faccia">Centra</button>${SKD.closed ? '<button class="btn sm" data-skact="lp-dup">Duplica</button>' : ''}</div>` : ''}
+  ${N > 1 ? `<h4>Contorno attivo</h4><div class="row"><button class="btn sm" data-skact="lp-mx" title="Specchia a sinistra/destra">Specchia ↔</button><button class="btn sm" data-skact="lp-my" title="Specchia sopra/sotto">Specchia ↕</button><button class="btn sm" data-skact="lp-rot">Ruota 90°</button><button class="btn sm" data-skact="lp-center" title="Al centro della faccia">Centra</button>${SKD.closed ? '<button class="btn sm" data-skact="lp-dup">Duplica</button>' : ''}</div>
+   <div class="card" style="margin-top:6px"><b>Sposta, ruota, scala, copia (misure esatte)</b>
+   <div class="grid3" style="margin-top:6px">${fld('ΔX mm', 'skTX', store.get('f3skTX', 10))}${fld('ΔY mm', 'skTY', store.get('f3skTY', 0))}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="tmove">Sposta</button></div></div>
+   <div class="grid3" style="margin-top:6px">${fld('Copie', 'skTN', store.get('f3skTN', 1), 1)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="tcopy" ${SKD.closed ? '' : 'disabled'} title="Copie del contorno a passo ΔX, ΔY">Duplica</button></div><div></div></div>
+   <div class="grid3" style="margin-top:6px">${fld('Ruota °', 'skTR', store.get('f3skTR', 45), 5)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="trot">Ruota</button></div>${(() => { const b = skBox(); return `<div class="fld"><label>Ingombro</label><div style="font-size:12px;padding-top:6px">${fmt(b.x1 - b.x0)} × ${fmt(b.y1 - b.y0)}</div></div>`; })()}</div>
+   <div class="grid3" style="margin-top:6px">${fld('Scala %', 'skTS', store.get('f3skTS', 100), 5)}<div class="fld"><label>&nbsp;</label><button class="btn sm" data-skact="tscale">Scala</button></div><div></div></div>
+   <p class="hint" style="margin:6px 0 0">Le quote sul disegno (lati, angoli, ingombro) si cambiano con un clic. Rotazione e scala attorno al centro del contorno.</p></div>` : ''}
   <h4>Forme (centrate su X, Y)</h4>
   <div class="grid3"><div class="fld"><label>Forma</label><select id="skShape">${Object.entries(SHAPES).map(([k, v]) => `<option value="${k}" ${k === skOpt.shape ? 'selected' : ''}>${v.t}</option>`).join('')}</select></div>
    ${sh.f.map(([k, lab, st]) => fld(lab, 'skS_' + k, skOpt[k], st || 0.5)).join('')}</div>
@@ -2698,7 +2804,7 @@ function renderSketchPanel(el) {
   <p class="hint">${P ? `Contorno attivo: ${N} punti · perimetro ${fmt(polyLen(P, true))} mm · area ${fmt(Math.abs(polyArea(P)) / 100)} cm²${SKD.closed ? '' : ' · verrà chiuso automaticamente'}${selfCross(P) ? ' · <b style="color:#e5484d">si incrocia (punti rossi): verrà diviso nelle sue parti</b>' : ''}` : 'Disegna almeno 3 punti o inserisci una forma.'}${its.length > 1 ? ` · ${its.length} contorni: ${its.length - nh} ${its.length - nh === 1 ? 'solido' : 'solidi'}${nh ? `, ${nh} ${nh === 1 ? 'foro' : 'fori'}${skOpt.op === 'cut' ? ' (ignorati nello scasso)' : ''}` : ''}` : ''}</p>
   <div class="row" style="margin-top:8px"><button class="btn pri" data-skact="finish" style="flex:1" ${its.length ? '' : 'disabled'}>${SKD.edit ? 'Aggiorna solido' : 'Crea solido 3D'}</button><button class="btn" data-skact="undo">Annulla</button></div>`;
 }
-function skSetMode(m) { skOpt.mode = m; if (SHAPES[m]) skOpt.shape = m; saveSkOpt(); clearGroup(skHover); labels.sk = null; skChanged(); }
+function skSetMode(m) { SKD.meas = null; skOpt.mode = m; if (SHAPES[m]) skOpt.shape = m; saveSkOpt(); clearGroup(skHover); labels.sk = null; skChanged(); }
 function sketchPanelChange(t) {
   const v = parseFloat(t.value);
   if (t.id === 'refFile') {
@@ -2744,6 +2850,15 @@ function sketchPanelClick(t) {
   else if (a === 'segmid' || a === 'segpt') skInsert(SKD.seg, a === 'segmid' ? 0.5 : SKD.segT ?? 0.5), skChanged();
   else if (a === 'fillet' || a === 'chamfer') { const r = Math.max(0.1, val('skFR') || 2); skOpt.fr = r; saveSkOpt(); skCorner(SKD.sel, r, a === 'chamfer'); }
   else if (a.startsWith('lp-')) skLoopAct(a.slice(3));
+  else if (a === 'segset') { const i = SKD.seg, N = SKD.pts.length; if (i < 0) return; const A = SKD.pts[i].p, B = SKD.pts[(i + 1) % N].p, L = val('skSL'), g = val('skSA');
+    if (Math.abs(Math.atan2(B[1] - A[1], B[0] - A[0]) / D2R - g) > 1e-3) skSetIncl(i, g); if (Math.abs(len2(sub2(SKD.pts[(i + 1) % N].p, SKD.pts[i].p)) - L) > 1e-3) skSetLen(i, L); }
+  else if (/^t(move|copy|rot|scale)$/.test(a)) {
+    const o = { dx: val('skTX'), dy: val('skTY') }; ['TX', 'TY', 'TN', 'TR', 'TS'].forEach(k => { const el = $('#sk' + k); if (el) store.set('f3sk' + k, parseFloat(el.value) || 0); });
+    if (a === 'tmove') skTransform(o);
+    else if (a === 'tcopy') skTransform({ ...o, copies: Math.max(1, Math.min(100, Math.round(val('skTN')))) });
+    else if (a === 'trot') skTransform({ rot: val('skTR') });
+    else { const sc = val('skTS') / 100; if (sc > 0) skTransform({ sc }); }
+  }
   else if (a === 'shape') skShape(skOpt.shape, [val('skX'), val('skY')]);
   else if (a === 'delloop') { skPush(); SKD.pts = []; SKD.closed = false; SKD.sel = -1; if (SKD.loops.length) skActivate(SKD.loops.length - 1); skChanged(); }
   else if (a === 'finish') finishSketch();
@@ -3098,13 +3213,108 @@ function drawLabels() {
   for (const k in labels) { const L = labels[k]; if (!L) continue; const q = toPx(L.at); if (q.z > 1) continue; html += `<div class="lbl" style="left:${q.x}px;top:${q.y}px">${esc(L.text)}</div>`; }
   if (box.innerHTML !== html) box.innerHTML = html;
 }
+/* ============ quote cliccabili: etichette con le misure (schizzo e oggetto/faccia scelti), clic = scrivi il valore ============ */
+var skDims = []; let dim3 = { key: '', list: [] }, dimEdit = null;
+const dimEls = new Map();
+S.showDims = store.get('f3dims', true);
+function dims3Key() {
+  const n = node(S.sel); if (!n || S.tool === 'sketch' || S.tool === 'measure' || S.preview || S.cut || S.wallEdit || drag || tc.dragging || isMultiFace() || S.level === 'edge') return '';
+  const ms = S.face ? [n] : scaleSet();
+  return JSON.stringify([S.sel, S.face, S.level, S.msel, S.tool, ms.map(x => [x.p, x.pos, x.rot, x.tap, x.pts, x.type, x.hid])]);
+}
+function dims3d() {
+  const n = node(S.sel); if (!n || n.hid) return [];
+  const out = [], M = matOf(n), Wl = v => v.clone().applyMatrix4(M), cam = camera.position;
+  if (S.face) {
+    const fid = S.face; let fi; try { fi = faceInfo(n, fid); } catch (e) { return []; }
+    const c = fi.c, nl = fi.n.clone().normalize(), top = fid === 'top' || fid === 'bot';
+    const tg = top ? V3(1, 0, 0) : V3(0, 0, 1).cross(nl).normalize(), up = top ? V3(0, 1, 0) : V3(0, 0, 1);
+    if (tg.lengthSq() < 0.5) tg.set(1, 0, 0);
+    const off = Math.max(1.5, camDist() * 0.02), round = /^(side|surf|inner)$/.test(fid);
+    if (canDeform(n, fid)) {
+      const di = deformInfo(n, fid), apply = v => { let f = null; commit(() => { f = deformFace(n, fid, v); S.face = f; S.edges = []; if (!f) S.level = 'body'; }); };
+      if (di.round) out.push({ key: 'fa', at: Wl(c.clone().addScaledVector(top ? up : tg, -(di.a / 2 + off))), text: `⌀ ${fmt(di.a)}`, val: r2(di.a), tip: 'Diametro della faccia: clic per scriverlo', set: v => apply({ ...di, a: v }) });
+      else {
+        const b = di.b ?? fi.b;
+        out.push({ key: 'fa', at: Wl(c.clone().addScaledVector(up, -(b / 2 + off))), text: fmt(di.a), val: r2(di.a), tip: 'Larghezza della faccia: clic per scriverla', set: v => apply({ ...di, a: v }) });
+        out.push({ key: 'fb', at: Wl(c.clone().addScaledVector(tg, di.a / 2 + off)), text: fmt(b), val: r2(b), tip: (top ? 'Profondità' : 'Altezza') + ' della faccia: clic per scriverla', set: v => apply({ ...di, b: v }) });
+      }
+    } else if (fi.a > 0 && !round) out.push({ key: 'fs', at: Wl(c), cls: 'ro', text: `${fmt(fi.a)} × ${fmt(fi.b)}`, tip: fi.group ? 'Perimetro × altezza delle pareti' : 'Misure della faccia' });
+    if (fi.t > 0 && !fi.group && canPush(n, fid) && faceIds(n).includes(fid)) {
+      const rad = fid === 'side' || fid === 'surf', lab = rad ? 'R ' : fid === 'inner' ? 'parete ' : top ? '↕ ' : '⟂ ';
+      out.push({ key: 'ft', at: Wl(rad || fid === 'inner' ? c.clone().addScaledVector(nl, off) : c.clone().addScaledVector(nl, -fi.t / 2)), cls: 'thk', text: lab + fmt(fi.t), val: r2(fi.t),
+        tip: rad ? 'Raggio: clic per scriverlo' : fid === 'inner' ? 'Spessore della parete: clic per scriverlo' : 'Distanza dalla faccia opposta: clic per scriverla (sposta questa faccia)',
+        set: v => { const d = fid === 'inner' ? fi.t - v : v - fi.t; if (Math.abs(d) < 1e-4) return; commit(() => { pushPull(n, fid, d); if (!faceIds(n).includes(S.face) && S.face !== 'sides') S.face = null; }); } });
+    }
+    return out;
+  }
+  const ms = scaleSet(); if (!ms.length) return out;
+  const b = scaleBox(ms); if (b.isEmpty()) return out;
+  const sz = boxSize(b), off = Math.max(2, camDist() * 0.025);
+  const xe = cam.x > (b.min.x + b.max.x) / 2 ? b.max.x : b.min.x, ye = cam.y > (b.min.y + b.max.y) / 2 ? b.max.y : b.min.y;
+  const one = ms.length === 1 && !manyBodies() ? ms[0] : null, flat = one && Math.abs(one.rot[0]) < 0.01 && Math.abs(one.rot[1]) < 0.01;
+  const roundT = one && (one.type === 'sphere' || flat && ['cylinder', 'cone', 'tube', 'torus'].includes(one.type));
+  const set = (ax, v) => { const f = [1, 1, 1]; if (!(v > 0.05) || sz[ax] < 1e-6) return; const k = v / sz[ax]; if (roundT && ax < 2) { f[0] = f[1] = k; if (one.type === 'sphere') f[2] = k; } else f[ax] = k; resizeSel(f); };
+  const c = b.getCenter(V3()), sy = ye === b.max.y ? 1 : -1, sx = xe === b.max.x ? 1 : -1;
+  if (roundT) out.push({ key: 'bd', cls: 'x', at: V3(c.x, ye + sy * off, b.min.z), text: `⌀ ${fmt(sz[0])}`, val: r2(sz[0]), tip: 'Diametro: clic per scriverlo', set: v => set(0, v) });
+  else {
+    out.push({ key: 'bx', cls: 'x', at: V3(c.x, ye + sy * off, b.min.z), text: `X ${fmt(sz[0])}`, val: r2(sz[0]), tip: 'Larghezza (X): clic per scriverla', set: v => set(0, v) });
+    out.push({ key: 'by', cls: 'y', at: V3(xe + sx * off, c.y, b.min.z), text: `Y ${fmt(sz[1])}`, val: r2(sz[1]), tip: 'Profondità (Y): clic per scriverla', set: v => set(1, v) });
+  }
+  if (!(one?.type === 'sphere')) out.push({ key: 'bz', cls: 'z', at: V3(xe + sx * off * 0.6, ye + sy * off * 0.6, c.z), text: `Z ${fmt(sz[2])}`, val: r2(sz[2]), tip: 'Altezza (Z): clic per scriverla', set: v => set(2, v) });
+  return out;
+}
+function dimsNow() {
+  if (!S.showDims) return [];
+  if (S.tool === 'sketch') return skDims;
+  const key = dims3Key(); if (key !== dim3.key) { dim3.key = key; dim3.list = key ? dims3d() : []; }
+  return dim3.list;
+}
+function drawDims() {
+  const box = $('#dims'), seen = new Set();
+  for (const d of dimsNow()) {
+    const q = toPx(d.at); if (q.z > 1 || q.x < -40 || q.y < -40 || q.x > canvas.clientWidth + 40 || q.y > canvas.clientHeight + 40) continue;
+    seen.add(d.key);
+    let el = dimEls.get(d.key);
+    if (!el) { el = document.createElement('div'); el.dataset.dk = d.key; box.appendChild(el); dimEls.set(d.key, el); }
+    el.dim = d;
+    if (dimEdit !== d.key) {
+      const cls = 'dim' + (d.cls ? ' ' + d.cls : '') + (d.set ? '' : ' ro');
+      if (el.className !== cls) el.className = cls;
+      if (el.textContent !== d.text) el.textContent = d.text;
+      if (el.title !== (d.tip || '')) el.title = d.tip || '';
+    }
+    el.style.left = q.x + 'px'; el.style.top = q.y + 'px';
+  }
+  for (const [k, el] of dimEls) if (!seen.has(k)) { if (dimEdit === k) dimEdit = null; el.remove(); dimEls.delete(k); }
+}
+function dimOpen(el) {
+  const d = el.dim; if (!d?.set || dimEdit === d.key) return;
+  if (dimEdit) dimEls.get(dimEdit)?.querySelector('input')?.blur();
+  dimEdit = d.key; el.className = 'dim edit' + (d.cls ? ' ' + d.cls : '');
+  el.innerHTML = `<input type="number" inputmode="decimal" step="any" value="${d.val}"><span>${/°/.test(d.text) ? '°' : 'mm'}</span>`;
+  const inp = el.querySelector('input'); let done = false;
+  const close = ok => {
+    if (done) return; done = true; const v = parseFloat(inp.value);
+    dimEdit = null; el.textContent = ''; el.className = '';   // si ridisegna al prossimo fotogramma
+    if (ok && Number.isFinite(v) && Math.abs(v - d.val) > 1e-6) d.set(v);
+    dim3.key = ''; invalidate();
+  };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); close(true); } else if (e.key === 'Escape') { e.preventDefault(); close(false); } });
+  inp.addEventListener('blur', () => close(true));
+  inp.focus(); inp.select();
+}
+$('#dims').addEventListener('pointerdown', e => { const el = e.target.closest('.dim'); if (!el || e.target.tagName === 'INPUT') return; e.stopPropagation(); e.preventDefault(); dimOpen(el); });
+function toggleDims() { S.showDims = !S.showDims; store.set('f3dims', S.showDims); syncDimsBtn(); dim3.key = ''; if (S.tool === 'sketch') drawSketch(); invalidate(); toast(S.showDims ? 'Quote visibili: clic su una misura per cambiarla' : 'Quote nascoste'); }
+function syncDimsBtn() { $('#bDims')?.classList.toggle('on', S.showDims); $('#skDims')?.classList.toggle('on', S.showDims); }
+$('#bDims').onclick = toggleDims; $('#skDims').onclick = toggleDims; syncDimsBtn();
 function resize() { const w = vp.clientWidth, h = vp.clientHeight; renderer.setSize(w, h, false); skKeepMat.resolution.set(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); invalidate(); }
 new ResizeObserver(resize).observe(vp); resize();
 function loop() {
   requestAnimationFrame(loop); orbit.update();   // con lo smorzamento emette 'change' finché la vista si assesta
   if (!dirty) return; dirty = false;
   if (arrow.visible) { arrow.scale.setScalar(camera.position.distanceTo(arrowState.c) * 0.07); arrow.position.copy(arrowState.c); arrow.quaternion.setFromUnitVectors(V3(0, 1, 0), arrowState.n); }
-  drawLabels(); renderer.render(scene, camera);
+  drawLabels(); drawDims(); renderer.render(scene, camera);
 }
 loop();
 orbit.addEventListener('end', () => { if (S.edges.length) updateGizmos(); });
@@ -3162,14 +3372,14 @@ const ACTIONS = [
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
     ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
-    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
+    ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['dims', 'Quote (misure cliccabili)', toggleDims], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
   ['App', [['desk', 'Scrivania dei progetti', () => openDesk()], ['keys', 'Tasti rapidi', () => openKeys()], ['help', 'Guida', () => $('#bHelp').click()]]]
 ];
 const ACT = Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([id, label, run]) => [id, { label, run }])));
 const COMMON = { all: ['Ctrl+A'], area: ['A'], 'n-l': ['ArrowLeft'], 'n-r': ['ArrowRight'], 'n-u': ['ArrowUp'], 'n-d': ['ArrowDown'], 'n-zu': ['PageUp', 'Shift+ArrowUp'], 'n-zd': ['PageDown', 'Shift+ArrowDown'],
-  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'], struct: ['Shift+S'], hide: ['Shift+H'], showall: ['Alt+Shift+H'] };
+  'step+': ['Shift+PageUp'], 'step-': ['Shift+PageDown'], undo: ['Ctrl+Z'], redo: ['Ctrl+Y', 'Ctrl+Shift+Z'], dup: ['Ctrl+D'], del: ['Delete', 'Backspace'], xray: ['Shift+X'], dims: ['Shift+Q'], struct: ['Shift+S'], hide: ['Shift+H'], showall: ['Alt+Shift+H'] };
 const PRESETS = {
   predef: ['Predefinito (lettere iniziali)', { ...COMMON, select: ['V'], move: ['G'], rotate: ['R'], sketch: ['S'], measure: ['M'], preview: ['P'], hole: ['H'], bed: ['B'], split: ['X'], fix: ['I'], edgeKind: ['C'],
     fit: ['F'], 'v-iso': ['1'], 'v-top': ['2'], 'v-front': ['3'], 'v-right': ['4'], desk: ['D'], keys: ['K'], help: ['?'] }],
@@ -3246,7 +3456,7 @@ addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); skSaveStay(); return; }
     if (k === 'enter') { finishSketch(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); skDeletePoint(); return; }
-    const km = { l: 'line', b: 'curve', s: 'spline', r: 'rect', c: 'circle', e: 'ellipse', p: 'poly', t: 'tri' }[k];
+    const km = { l: 'line', b: 'curve', s: 'spline', r: 'rect', c: 'circle', e: 'ellipse', p: 'poly', t: 'tri', m: 'meas' }[k];
     if (!e.ctrlKey && !e.metaKey && !e.altKey && km) { skSetMode(km); return; }
     if (k === 'escape' && SKD.need) { setTool('select'); return; }
     if (k === 'escape' && (SKD.pick || SKD.sel >= 0 || SKD.seg >= 0 || SKD.cal || SKD.trace)) { SKD.pick = false; SKD.sel = -1; SKD.seg = -1; SKD.cal = null; SKD.trace = false; skChanged(); return; }
