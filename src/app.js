@@ -3,6 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 window.__f3ok = true;
 
 /* ============ utilità ============ */
@@ -54,9 +57,9 @@ const meshStore = {};
 const S = {
   nodes: [], sel: null, face: null, edges: [], level: 'body', tool: 'select', filt: 'auto', preview: false, mode: null,
   bed: store.get('f3bed', { x: 220, y: 220, z: 250 }), snap: store.get('f3snap', 1), dens: store.get('f3dens', 1.24),
-  undo: [], redo: [], ai: [], measure: [], msel: [], fsel: [], xray: store.get('f3xray', false), struct: store.get('f3struct', false)
+  undo: [], redo: [], ai: [], measure: [], msel: [], fsel: [], sketches: [], showSk: store.get('f3showsk', true), xray: store.get('f3xray', false), struct: store.get('f3struct', false)
 };
-const snapshot = () => JSON.stringify({ n: S.nodes, name: $('#pname').value });
+const snapshot = () => JSON.stringify({ n: S.nodes, k: S.sketches, name: $('#pname').value });
 function pushUndo(snap) { S.undo.push(snap ?? snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
 function clearSel() { S.listKeep = false; S.sel = null; S.face = null; S.edges = []; S.level = 'body'; S.lastFace = null; S.msel = []; S.fsel = []; }
 /* più facce: S.fsel = [{id, fid}] (≥ 2, anche di oggetti diversi) con Ctrl+clic; l'ultima è anche S.sel / S.face */
@@ -68,7 +71,7 @@ function checkFsel() {
   if (S.fsel.length < 2) S.fsel = [];
 }
 const faceList = () => isMultiFace() ? S.fsel.map(f => ({ n: node(f.id), fid: f.fid })) : S.face && node(S.sel) ? [{ n: node(S.sel), fid: S.face }] : [];
-function restore(str) { const o = JSON.parse(str); S.nodes = o.n; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
+function restore(str) { const o = JSON.parse(str); S.nodes = o.n; S.sketches = o.k || []; $('#pname').value = o.name || ''; S.msel = S.msel.filter(id => node(id)); if (S.msel.length < 2) S.msel = []; if (!S.nodes.find(n => n.id === S.sel)) { const m = S.msel; clearSel(); if (m.length) setMulti(m); } changed(); }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const node = id => S.nodes.find(n => n.id === id);
 const groupOf = n => n?.g ? S.nodes.filter(x => x.g === n.g) : n ? [n] : [];
@@ -869,7 +872,7 @@ function sync() {
     if (proxy) m.userData.proxy = true; else { m.castShadow = !ghost && !S.xray; m.add(bodyEdges(n)); }
     bodies.add(m); meshById[n.id] = m;
   }
-  bodies.visible = resGroup.visible = !S.preview; syncHideBtn(); syncHoleBtn(); updateGizmos();
+  drawKeptSketches(); bodies.visible = resGroup.visible = !S.preview; syncHideBtn(); syncHoleBtn(); updateGizmos();
 }
 function rawify(ids) {   // inizio di un trascinamento (gizmo): i pezzi calcolati coinvolti tornano ai corpi grezzi
   liveIds = new Set(ids);
@@ -972,6 +975,28 @@ function partGeo(mem, hs, ev) {
 function holeScope(h) {
   if (!h.g) return null; const own = S.nodes.filter(x => !x.hole && x.g === h.g && !x.cut); if (!own.length) return null;
   const hb = boxOfNode(h); return own.some(x => boxOfNode(x).intersectsBox(hb)) ? h.g : null;
+}
+/* un foro «libero» che taglia davvero dei solidi diventa parte del loro pezzo (prende il loro g; clonato se taglia più pezzi):
+   nella vista normale sparisce insieme al materiale tolto, si sposta col pezzo e non buca più altri oggetti */
+const isectCache = new Map(), attachSeen = new Set();
+function cutsInto(h, x) {
+  if (!boxOfNode(h).intersectsBox(boxOfNode(x))) return false; if (!MF) return true;
+  const k = shapeKey(h) + '|' + shapeKey(x); if (isectCache.has(k)) return isectCache.get(k);
+  const own = []; let r = true;
+  try { const c = toMF(bakedGeo(h), own).intersect(toMF(bakedGeo(x), own)); own.push(c); r = c.volume() > 1e-3; } catch { r = true; } finally { own.forEach(o => { try { o.delete(); } catch {} }); }
+  if (isectCache.size > 600) isectCache.clear(); isectCache.set(k, r); return r;
+}
+function attachHoles() {
+  const got = [];
+  for (const h of S.nodes.filter(x => x.hole && !x.cut && !holeScope(x))) {
+    const tg = new Map(); S.nodes.forEach(x => { if (!x.hole && !x.cut && cutsInto(h, x)) { const k = x.g || x.id; if (!tg.has(k)) tg.set(k, x); } });
+    if (!tg.size) continue;
+    [...tg.values()].forEach((x, i) => { x.g ||= 'p' + uid().slice(1); if (!i) h.g = x.g; else { const c = cloneNode(h, h.name); c.g = x.g; S.nodes.push(c); } });
+    got.push([h, [...tg.values()]]);
+  }
+  const nw = got.filter(([h]) => !attachSeen.has(h.id)); nw.forEach(([h]) => attachSeen.add(h.id));
+  if (nw.length) { const [h, ts] = nw[0]; setTimeout(() => toast(`Il foro «${h.name}» ora fa parte di ${ts.map(x => '«' + x.name + '»').join(', ')}: il materiale tolto sparisce e il foro si sposta col pezzo (lo rivedi con Struttura)`, 5000), 0); }
+  return got.length > 0;
 }
 function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => { if (!boxOfNode(h).intersectsBox(pb)) return false; const sc = holeScope(h); return sc ? sc === k : true; }); }
 const partKey = (mem, hs, ev) => (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
@@ -1089,6 +1114,15 @@ function renderMultiPanel(el) {
   <p class="hint">Alt+clic su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
 }
 const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" style="margin-right:4px;${ax === 2 ? 'transform:rotate(-90deg)' : ax === 1 ? 'transform:rotate(90deg)' : ''}"><rect x="${m === 0 ? 1 : m === 1 ? 7.25 : 13.5}" y="1" width="1.5" height="14"/><rect x="${m === 0 ? 3 : m === 1 ? 4 : 5}" y="3.5" width="${m === 1 ? 8 : 8}" height="3" rx=".6" opacity=".75"/><rect x="${m === 0 ? 3 : m === 1 ? 5.5 : 8}" y="9.5" width="5" height="3" rx=".6" opacity=".75"/></svg>`;
+/* elenco degli schizzi memorizzati (pannello Progetto e pannello del corpo ospite) */
+function skListHtml(list, all) {
+  if (!list.length && !all) return '';
+  return `<h4>Schizzi${list.length ? ' (' + list.length + ')' : ''}</h4>${list.length ? `<div class="list">${list.map(s => { const h = node(s.host); return `<div style="display:flex;align-items:center${s.hid ? ';opacity:.5' : ''}">
+    <button class="ib" data-skvis="${esc(s.id)}" title="${s.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${s.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button>
+    <button class="li" style="flex:1;min-width:0" data-skopen="${esc(s.id)}" title="Apri per modificare"><span class="dot" style="background:#f59e0b"></span>${esc(s.name)}${h && all ? `<em style="color:var(--mute);font-weight:500">su «${esc(h.name)}»</em>` : ''}</button>
+    <button class="ib" data-skdel="${esc(s.id)}" title="Elimina lo schizzo (i solidi restano)" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#i-x"/></svg></button></div>`; }).join('')}</div>` : ''}
+  ${all ? `<label class="chk"><input type="checkbox" id="showSk" ${S.showSk ? 'checked' : ''} style="accent-color:var(--acc)"> Mostra gli schizzi (linee arancioni)</label>` : ''}`;
+}
 function renderInspector() {
   checkFsel(); const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
@@ -1104,7 +1138,7 @@ function renderInspector() {
     el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti${nh ? ` · ${nh} nascosti` : ''}</div>
     ${nh ? `<div class="row" style="margin:4px 0 2px"><button class="btn sm pri" data-act="showall">Mostra tutti (${nh} nascosti)</button></div>` : ''}
     ${n ? `<div class="row" style="margin:4px 0 2px;align-items:center"><b style="flex:1;font-size:13px">${selIds().length > 1 ? selIds().length + ' oggetti selezionati' : '«' + esc(n.name) + '» selezionato'}</b><button class="btn sm pri" data-act="listdone">Opzioni della selezione</button><button class="btn sm" data-act="desel">Deseleziona</button></div>` : ''}
-    <div class="list plist">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li${n && selIds().includes(x.id) ? ' on' : ''}" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Clic: seleziona · Alt+clic: aggiunge o toglie dalla selezione"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>${S.nodes.filter(x => !x.cut).length > 1 ? '<p class="hint" style="margin:2px 0 0">Alt+clic sui nomi per sceglierne più di uno.</p>' : ''}
+    <div class="list plist">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li${n && selIds().includes(x.id) ? ' on' : ''}" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Clic: seleziona · Alt+clic: aggiunge o toglie dalla selezione"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>${S.nodes.filter(x => !x.cut).length > 1 ? '<p class="hint" style="margin:2px 0 0">Alt+clic sui nomi per sceglierne più di uno.</p>' : ''}${skListHtml(S.sketches, true)}
     ${S.nodes.length ? `<h4>Adatta tutto il pezzo a queste misure (mm)</h4>
     <div class="grid3">${numF('X', 'fit.0', sz[0])}${numF('Y', 'fit.1', sz[1])}${numF('Z', 'fit.2', sz[2])}</div>
     <label class="chk"><input type="checkbox" id="fitLock" ${store.get('f3lock', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
@@ -1150,7 +1184,8 @@ function renderInspector() {
   ${n.hole && holeScope(n) ? (() => { const others = S.nodes.filter(x => !x.hole && !x.cut && x.g !== n.g && boxOfNode(x).intersectsBox(boxOfNode(n))); return `<div class="card"${others.length ? ' style="border-color:#f59e0b"' : ''}><div style="font-size:12.5px">Fa parte di un pezzo: fora <b>solo quel pezzo</b>${others.length ? `, non ${others.slice(0, 3).map(x => '«' + esc(x.name) + '»').join(', ')} che attraversa` : ''}.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-act="holeall">Fora tutti i corpi che attraversa</button></div></div>`; })() : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica schizzo</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica contorno</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  ${skListHtml(S.sketches.filter(x => x.host === n.id))}
   <h4>Dividi in due</h4>
   <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
   <h4>Serie lineare</h4>
@@ -1168,9 +1203,9 @@ function renderInspectorSoft() {
   document.querySelectorAll('#insp [data-k^="pos."],#insp [data-k^="rot."]').forEach(inp => { if (document.activeElement !== inp) { const [a, i] = inp.dataset.k.split('.'); inp.value = n[a][i]; } });
 }
 function changed() {
-  sync(); renderInspector(); renderStats(); scheduleCSG();
+  attachHoles(); sync(); renderInspector(); renderStats(); scheduleCSG();
   $('#bUndo').disabled = !S.undo.length; $('#bRedo').disabled = !S.redo.length;
-  store.set('f3proj', { n: S.nodes.filter(n => n.type !== 'mesh'), name: $('#pname').value, pid: S.pid, t: Date.now() });
+  store.set('f3proj', { n: S.nodes.filter(n => n.type !== 'mesh'), k: S.sketches, name: $('#pname').value, pid: S.pid, t: Date.now() });
   $('#sampleNote').style.display = S.isSample ? '' : 'none';
   scheduleSave();
 }
@@ -1506,7 +1541,7 @@ function splitSel() {
   const n = node(S.sel); if (!n) { toast('Seleziona prima il corpo da dividere'); return; }
   if (isMulti()) { toast('Dividi lavora su un oggetto alla volta: selezionane uno solo'); return; }
   if (S.cut) { doCut(); return; }
-  if (S.tool !== 'select') setTool('select');
+  if (S.tool !== 'select') { setTool('select'); if (S.tool !== 'select') return; }
   let ax = store.get('f3sax', 'auto');
   if (ax === 'auto') { const s = modelBox(true, groupOf(n)).getSize(V3()); ax = s.x >= s.y && s.x >= s.z ? 'x' : s.y >= s.z ? 'y' : 'z'; }
   S.cut = { id: n.id, ax, at: 0, gap: store.get('f3sgap', 2) }; S.face = null; S.edges = []; S.fsel = []; S.level = 'body';
@@ -1674,6 +1709,7 @@ $('#mbCancel').onclick = () => { if (S.cut) { endCut(); changed(); } else endMod
 $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
   if (S.wallEdit && wallPanelChange(t)) return;
+  if (t.id === 'showSk') { S.showSk = t.checked; store.set('f3showsk', t.checked); sync(); return; }
   if (t.id === 'rsLock') { S.scaleLock = t.checked; store.set('f3slock', t.checked); return; }
   if (/^rs[012]$/.test(t.id)) { const i = +t.id[2], v = parseFloat(t.value), cur = boxSize(scaleBox(scaleSet())); if (!(v > 0) || !(cur[i] > 0)) return; const k = v / cur[i]; resizeSel(S.scaleLock ? [k, k, k] : cur.map((_, j) => j === i ? k : 1)); return; }
   if (t.id === 'rsP') return;
@@ -1716,6 +1752,9 @@ $('#insp').addEventListener('click', e => {
     else { S.cut.ax = c; S.cut.at = 0; store.set('f3sax', c); drawCut(); renderInspector(); } return; }
   if (t.dataset.rs) { const p = t.dataset.rs === 'go' ? parseFloat($('#rsP')?.value) : +t.dataset.rs; if (p > 0 && p !== 100) resizeSel([p / 100, p / 100, p / 100]); return; }
   if (t.dataset.vis) { toggleHid(t.dataset.vis); return; }
+  if (t.dataset.skopen) { S.skOpenReq = t.dataset.skopen; S.sel = null; S.msel = []; setTool('sketch'); return; }
+  if (t.dataset.skvis) { const k = S.sketches.find(x => x.id === t.dataset.skvis); if (k) commit(() => { if (k.hid) delete k.hid; else k.hid = true; }); return; }
+  if (t.dataset.skdel) { const k = S.sketches.find(x => x.id === t.dataset.skdel); if (k) { commit(() => S.sketches = S.sketches.filter(x => x !== k)); toast(`«${k.name}» eliminato (i solidi creati restano)`); } return; }
   if (t.dataset.pick) { const x = node(t.dataset.pick); if (x?.hid) { toggleHid(x.id); toast('«' + x.name + '» di nuovo visibile'); }
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {   // Alt+clic sui nomi: aggiunge o toglie dalla selezione, l'elenco resta aperto
       const cur = selIds(), keep = S.listKeep || !!t.closest('.plist'); setMulti(cur.includes(x.id) ? cur.filter(id => id !== x.id) : [...cur, x.id]); S.listKeep = keep && !!S.sel; changed(); return; }
@@ -1816,7 +1855,8 @@ function setLevel(n, lv) {
 }
 
 /* ============ strumenti ============ */
-function setTool(t) {
+function setTool(t, force) {
+  if (S.tool === 'sketch' && t !== 'sketch' && !force && skDirty()) { askSketchExit(t); return; }
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
   if (S.cut && t !== 'select') endCut();
@@ -1834,7 +1874,7 @@ $('#tools').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.filt) { S.filt = b.dataset.filt; document.querySelectorAll('[data-filt]').forEach(x => x.classList.toggle('on', x === b)); if (!['select', 'move', 'rotate', 'scale'].includes(S.tool)) setTool('select'); return; }
   if (b.dataset.tool) setTool(b.dataset.tool === S.tool && b.dataset.tool !== 'select' ? 'select' : b.dataset.tool);
-  if (b.dataset.add) { if (S.tool !== 'select') setTool('select'); addBody(b.dataset.add); }
+  if (b.dataset.add) { if (S.tool !== 'select') { setTool('select'); if (S.tool !== 'select') return; } addBody(b.dataset.add); }
 });
 
 /* ============ schizzo: profilo di rette e curve di Bézier su un piano (piatto o faccia piana) ============
@@ -1940,11 +1980,16 @@ function setPlane(P, host) {
 }
 function startSketch() {
   const ed = node(S.skEditReq); S.skEditReq = null;
-  const host = ed ? null : node(S.sel);
-  Object.assign(SKD, { pts: [], closed: false, loops: [], sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false, cal: null, trace: false, traceSeed: null, traceJSON: null });
+  const ks = S.sketches.find(x => x.id === S.skOpenReq); S.skOpenReq = null;
+  const host = ed || ks ? null : node(S.sel);
+  Object.assign(SKD, { pts: [], closed: false, loops: [], sel: -1, hist: [], edit: ed?.id || null, host: null, pick: false, cal: null, trace: false, traceSeed: null, traceJSON: null, skid: null, kHost: null });
+  let opened = null;
   if (ed) { setPlane(planeFromNode(ed), null); SKD.pts = structuredClone(ed.sk); SKD.closed = true; skOpt.h = ed.p.h; skOpt.dir = 'out'; skOpt.op = ed.hole ? 'cut' : 'new'; }
-  else if (host && PLANAR(S.face)) { setPlane(planeFromFace(host, S.face), host); skFitDefaults(); }
+  else if (ks) { setPlane({ ...GROUND, label: '(«' + ks.name + '»)' }, null); skLoadKept(ks); opened = ks; }
+  else if (host && PLANAR(S.face)) { setPlane(planeFromFace(host, S.face), host); skFitDefaults(); opened = skFindKept(SK, host.id); if (opened) skLoadKept(opened, host); }
   else { setPlane(GROUND, null); SKD.pick = true; SKD.need = true; }   // prima si sceglie per forza dove disegnare
+  SKD.base = skState();
+  if (opened) setTimeout(() => toast(`Riaperto «${opened.name}»: continua a disegnare (tocca un contorno per modificarlo)`, 3500), 0);
   if (!ed) { skOpt.op = 'new'; skOpt.dir = 'out'; }   // ogni nuovo schizzo parte da «Nuovo corpo, verso fuori»
   clearSel(); endMode(); S.preview = false; syncPreviewBtn(); $('#sketchbar').classList.add('on'); document.body.classList.add('sketching');
   if (!SKD.need) lookAtPlane(); changed(); drawSketch();
@@ -1957,7 +2002,9 @@ function skFitDefaults() {
 }
 function skChoose(P, host) {   // piano scelto (faccia o piano base): si allinea, avvicina la vista e sblocca gli strumenti
   setPlane(P, host); SKD.pick = false; SKD.need = false; skPickKey = ''; skFitDefaults(); clearGroup(skHover); labels.sk = null;
-  lookAtPlane(); skChanged(); toast('Ora disegni ' + SK.label + ' · scegli uno strumento in alto', 2600);
+  const ks = !SKD.edit && !SKD.loops.length && !SKD.pts.length ? skFindKept(SK, host?.id) : null;
+  if (ks) { skLoadKept(ks, host); SKD.base = skState(); }
+  lookAtPlane(); skChanged(); toast(ks ? `Riaperto «${ks.name}» ${SK.label}: continua a disegnare` : 'Ora disegni ' + SK.label + ' · scegli uno strumento in alto', 2600);
 }
 function lookAtPlane() {   // vista perpendicolare al piano; su una faccia la inquadra da vicino
   if (SK === GROUND) { setView('top'); return; }
@@ -1966,9 +2013,81 @@ function lookAtPlane() {   // vista perpendicolare al piano; su una faccia la in
   camera.position.copy(SK.o).add(SK.n.clone().add(V3(0, -0.002, 0.002)).normalize().multiplyScalar(d)); orbit.update();
 }
 function endSketch() {
-  const ed = SKD.edit; SKD.pts = []; SKD.edit = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; canvas.style.cursor = ''; skDrag = null; SK = GROUND; labels.sk = null;
+  const ed = SKD.edit; SKD.pts = []; SKD.loops = []; SKD.edit = null; SKD.skid = null; SKD.kHost = null; SKD.pick = false; SKD.need = false; SKD.seg = -1; SKD.sel = -1; canvas.style.cursor = ''; skDrag = null; SK = GROUND; labels.sk = null;
   $('#sketchbar').classList.remove('on'); document.body.classList.remove('sketching'); clearGroup(skGroup); clearGroup(skHover); invalidate();
   if (ed) setTimeout(() => changed());   // rimostra il corpo nascosto durante la modifica
+}
+
+/* ============ schizzi memorizzati ============
+   S.sketches = [{ id, name, host, f:{o,u,v,n}, loops:[{pts, closed}], wf, hid? }]: f è la cornice del piano nel sistema del corpo
+   ospite (o del mondo se non c'è), quindi lo schizzo segue il corpo quando lo sposti o lo ruoti. wf = ultima cornice nel mondo
+   (serve se l'ospite viene eliminato). Le linee sono figlie della mesh dell'ospite: seguono anche durante il trascinamento. */
+const frameOut = P => ({ o: [P.o.x, P.o.y, P.o.z], u: [P.u.x, P.u.y, P.u.z], v: [P.v.x, P.v.y, P.v.z], n: [P.n.x, P.n.y, P.n.z] });
+const frameIn = f => ({ o: V3(...f.o), u: V3(...f.u), v: V3(...f.v), n: V3(...f.n) });
+function skWorld(s) {   // cornice del piano nel mondo
+  const h = s.host && node(s.host), F = frameIn(s.f); if (!h) return F;
+  const M = matOf(h), q = quatOf(h); return { o: F.o.applyMatrix4(M), u: F.u.applyQuaternion(q), v: F.v.applyQuaternion(q), n: F.n.applyQuaternion(q) };
+}
+function skLocal(P, h) {   // cornice del mondo → sistema del corpo h
+  if (!h) return frameOut(P); const inv = matOf(h).invert(), qi = quatOf(h).invert();
+  return frameOut({ o: P.o.clone().applyMatrix4(inv), u: P.u.clone().applyQuaternion(qi), v: P.v.clone().applyQuaternion(qi), n: P.n.clone().applyQuaternion(qi) });
+}
+const skKeepMat = new LineMaterial({ color: 0xf59e0b, linewidth: 2.5, transparent: true, opacity: .95 });
+const skKeepGroup = new THREE.Group(); scene.add(skKeepGroup);
+const skGeoCache = new Map();
+function skKeptGeo(s, F) {   // segmenti delle linee nella cornice F (oggetti {o,u,v,n} in Vector3)
+  const k = JSON.stringify([s.loops, F.o, F.u, F.v]), c = skGeoCache.get(s.id); if (c && c.k === k) return c.g;
+  if (c) c.g.dispose();
+  const out = [], W = (x, y) => F.o.clone().addScaledVector(F.u, x).addScaledVector(F.v, y).addScaledVector(F.n, 0.06);
+  for (const L of s.loops) { if (L.pts.length < 2) continue; const P = skPoly(L.closed, L.pts, L.closed); const N = L.closed ? P.length : P.length - 1;
+    for (let i = 0; i < N; i++) { const a = W(...P[i]), b = W(...P[(i + 1) % P.length]); out.push(a.x, a.y, a.z, b.x, b.y, b.z); } }
+  const g = new LineSegmentsGeometry().setPositions(out); g.userData.keep = true; skGeoCache.set(s.id, { k, g }); return g;
+}
+function drawKeptSketches() {
+  clearGroup(skKeepGroup);
+  for (const s of S.sketches) {
+    if (s.host && !node(s.host)) { if (s.wf) s.f = s.wf; s.host = null; }   // ospite eliminato: lo schizzo resta dov'era
+    const h = s.host && node(s.host); if (h) s.wf = frameOut(skWorld(s));
+    if (!S.showSk || s.hid || S.preview || (S.tool === 'sketch' && SKD.skid === s.id)) continue;
+    if (h) { const m = meshById[h.id]; if (!m) continue; const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; l.userData.kept = true; m.add(l); }
+    else { const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; skKeepGroup.add(l); }
+  }
+}
+const coplanar = (A, B) => A.n.dot(B.n) > 0.999 && Math.abs(B.o.clone().sub(A.o).dot(A.n)) < 0.02;
+function skFindKept(P, hostId) {   // schizzo memorizzato su questo stesso piano (prima quelli dello stesso ospite)
+  const c = S.sketches.filter(s => coplanar(skWorld(s), P)); return c.find(s => (s.host || null) === (hostId || null)) || c[0] || null;
+}
+function skLoadKept(s, host) {   // apre lo schizzo memorizzato: il piano diventa il suo, i contorni tornano modificabili
+  const F = skWorld(s), h = host || node(s.host); setPlane({ ...SK, o: F.o, u: F.u, v: F.v, n: F.n }, h && meshById[h.id] ? h : null);
+  SKD.loops = structuredClone(s.loops); SKD.pts = []; SKD.closed = false; SKD.skid = s.id; SKD.kHost = s.host || null;
+}
+const skAllLoops = () => [...SKD.loops, ...(SKD.pts.length >= 2 ? [{ pts: SKD.pts, closed: SKD.closed }] : [])].map(L => structuredClone({ pts: L.pts, closed: L.closed }));
+function skStore(o) {   // {id, loops, plane, host}: salva (o aggiorna) lo schizzo; senza contorni lo elimina
+  let s = S.sketches.find(x => x.id === o.id);
+  if (!o.loops.length) { if (s) S.sketches = S.sketches.filter(x => x !== s); return null; }
+  if (!s) { let k = S.sketches.length + 1; while (S.sketches.some(x => x.name === 'Schizzo ' + k)) k++; s = { id: uid(), name: 'Schizzo ' + k }; S.sketches.push(s); }
+  Object.assign(s, { host: o.host?.id || null, f: skLocal(o.plane, o.host), loops: o.loops, wf: frameOut(o.plane) }); delete s.hid; return s;
+}
+const skDirty = () => !SKD.need && skState() !== SKD.base;
+let skExitTo = null;
+function askSketchExit(t) {   // uscita dallo schizzo con modifiche: salvare?
+  skExitTo = t; const ed = !!SKD.edit;
+  $('#mSkExit h2').textContent = ed ? 'Salvare le modifiche allo schizzo?' : 'Salvare lo schizzo?';
+  $('#skxText').textContent = ed ? 'Il corpo verrà aggiornato con il nuovo contorno.' : 'Lo schizzo resta memorizzato sul suo piano (e segue l\'oggetto su cui è disegnato): lo ritrovi riaprendo lo schizzo su quella faccia o dall\'elenco «Schizzi». Per farne un solido usa «Crea solido 3D».';
+  $('#skxSave').textContent = ed ? 'Salva modifiche' : 'Salva schizzo'; $('#mSkExit').classList.add('on'); $('#skxSave').focus();
+}
+$('#mSkExit').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'skxSave') skSaveAndExit(); else if (b.id === 'skxNo') { closeModals(); setTool(skExitTo || 'select', true); toast('Modifiche allo schizzo scartate'); } else if (b.id === 'skxBack') closeModals(); });
+function skSaveStay() {   // «Salva»: memorizza e resta nello schizzo
+  if (SKD.need) { toast('Scegli prima dove disegnare'); return; }
+  if (SKD.edit) { toast('Stai modificando il contorno di un corpo: «Crea solido 3D» (Invio) lo aggiorna'); return; }
+  const o = { id: SKD.skid, loops: skAllLoops(), plane: SK, host: node(SKD.kHost ?? SKD.host) }; if (!o.loops.length) { toast('Lo schizzo è vuoto'); return; }
+  pushUndo(); const k = skStore(o); SKD.skid = k.id; SKD.kHost = k.host; SKD.base = skState(); changed(); drawSketch(); toast(`«${k.name}» salvato`);
+}
+function skSaveAndExit() {
+  if (SKD.edit) { closeModals(); finishSketch(); return; }
+  const o = { id: SKD.skid, loops: skAllLoops(), plane: SK, host: node(SKD.kHost ?? SKD.host) }, t = skExitTo || 'select';
+  closeModals(); commit(() => skStore(o)); setTool(t, true); toast(o.loops.length ? 'Schizzo salvato' : 'Schizzo vuoto: eliminato');
 }
 
 /* stato: annulla interno allo schizzo */
@@ -2513,7 +2632,8 @@ function finishSketch() {
     if (sk) data.sk = sk.map(q => ({ ...q, p: [r2(q.p[0] - cx), r2(q.p[1] - cy)] }));
     return { data, M4: new THREE.Matrix4().makeBasis(PL.u, PL.v, PL.n).setPosition(PL.o.clone().addScaledVector(PL.u, cx).addScaledVector(PL.v, cy).addScaledVector(PL.n, (s0 + s1) / 2)) };
   };
-  setTool('select');
+  const keep = ed ? null : { id: SKD.skid, loops: skAllLoops(), host: SKD.kHost ?? SKD.host };
+  setTool('select', true);
   const made = []; let nh = 0, skipped = 0;
   commit(() => {
     if (ed) {
@@ -2524,7 +2644,7 @@ function finishSketch() {
       let k = S.nodes.filter(x => x.type === 'extrude').length;
       const add = (a, hole, span, name) => { const { data, M4 } = mk(a, hole, span); const n = { id: uid(), name, pos: [0, 0, 0], rot: [0, 0, 0], color: host && !host.hole ? host.color : COLORS[0], ...data }; setFromMatrix(n, M4); S.nodes.push(n); return n; };
       for (const a of its.filter(x => x.depth % 2 === 0)) {
-        const n = add(a, cut, [z0, z1], (cut ? 'Scasso ' : 'Schizzo ') + (++k)); made.push(n);
+        const n = add(a, cut, [z0, z1], (cut ? 'Scasso ' : 'Estrusione ') + (++k)); made.push(n);
         if (cut && host && !host.hole) n.g = host.g || (host.g = 'p' + uid().slice(1));   // lo scasso scava solo il pezzo su cui è disegnato
         const kids = its.filter(b => b.par === a);
         if (cut) { skipped += kids.length; continue; }
@@ -2533,6 +2653,7 @@ function finishSketch() {
         if (join) joinInto([n, ...holes], host);
       }
     }
+    if (keep) skStore({ id: keep.id, loops: keep.loops, plane: PL, host: node(keep.host) || made[0] });   // lo schizzo resta e segue l'oggetto
     setMulti(made.map(x => x.id)); if (made.length === 1 && made[0].g) S.level = 'part'; S.isSample = false;
   });
   setView('iso');
@@ -2644,7 +2765,7 @@ $('#insp').addEventListener('input', e => { if (e.target.id === 'refO' && S.ref 
 $('#sketchbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.skm) skSetMode(b.dataset.skm);
-  else if (b.id === 'skUndo') skUndo(); else if (b.id === 'skCancel') setTool('select'); else if (b.id === 'skDone') finishSketch();
+  else if (b.id === 'skUndo') skUndo(); else if (b.id === 'skCancel') setTool('select'); else if (b.id === 'skSave') skSaveStay(); else if (b.id === 'skDone') finishSketch();
 });
 
 /* misura */
@@ -2839,7 +2960,7 @@ function openCtx(e) {
       items.push('-');
       if (!SKD.edit) add('Cambia faccia…', () => { SKD.pick = true; skPickKey = ''; skChanged(); toast('Clic sulla faccia piana su cui disegnare'); });
       add(SKD.edit ? 'Aggiorna solido' : 'Crea solido 3D (Invio)', finishSketch, { pri: true, dis: !skItems().length });
-      add('Esci senza creare', () => setTool('select'));
+      add('Esci dallo schizzo…', () => setTool('select'));
     }
   } else {
     const h = bodyHits()[0], n = h && node(h.object.userData.id);
@@ -2977,7 +3098,7 @@ function drawLabels() {
   for (const k in labels) { const L = labels[k]; if (!L) continue; const q = toPx(L.at); if (q.z > 1) continue; html += `<div class="lbl" style="left:${q.x}px;top:${q.y}px">${esc(L.text)}</div>`; }
   if (box.innerHTML !== html) box.innerHTML = html;
 }
-function resize() { const w = vp.clientWidth, h = vp.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); invalidate(); }
+function resize() { const w = vp.clientWidth, h = vp.clientHeight; renderer.setSize(w, h, false); skKeepMat.resolution.set(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); invalidate(); }
 new ResizeObserver(resize).observe(vp); resize();
 function loop() {
   requestAnimationFrame(loop); orbit.update();   // con lo smorzamento emette 'change' finché la vista si assesta
@@ -3033,7 +3154,7 @@ function keyName(e) {
   const shiftable = /^[A-Z0-9]$/.test(k) || k.length > 1;   // per i simboli (?, +…) Maiusc fa già parte del carattere
   return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey && shiftable ? 'Shift+' : '') + k;
 }
-const ADD = t => () => { if (S.tool !== 'select') setTool('select'); addBody(t); };
+const ADD = t => () => { if (S.tool !== 'select') { setTool('select'); if (S.tool !== 'select') return; } addBody(t); };
 const ACTIONS = [
   ['Strumenti', [['select', 'Seleziona', () => setTool('select')], ['move', 'Sposta (gizmo)', () => setTool('move')], ['rotate', 'Ruota (gizmo)', () => setTool('rotate')], ['scale', 'Ridimensiona (gizmo)', () => setTool(S.tool === 'scale' ? 'select' : 'scale')], ['area', 'Selezione a riquadro', () => setTool(S.tool === 'area' ? 'select' : 'area')],
     ['sketch', 'Schizzo', () => setTool(S.tool === 'sketch' ? 'select' : 'sketch')], ['measure', 'Misura', () => setTool(S.tool === 'measure' ? 'select' : 'measure')], ['preview', 'Anteprima di stampa', () => $('#bPrev').click()], ['struct', 'Struttura (fori e tagli)', toggleStruct], ['hide', 'Nascondi oggetto', hideSel], ['showall', 'Mostra tutti gli oggetti', showAll]]],
@@ -3122,6 +3243,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), act = keyAct(keyName(e));
   if (S.tool === 'sketch') {
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); skUndo(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); skSaveStay(); return; }
     if (k === 'enter') { finishSketch(); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); skDeletePoint(); return; }
     const km = { l: 'line', b: 'curve', s: 'spline', r: 'rect', c: 'circle', e: 'ellipse', p: 'poly', t: 'tri' }[k];
@@ -3191,12 +3313,12 @@ $('#fStl').onclick = async () => {
   if (r.parts.length > 1) { const used = {}; r.parts.forEach((p, i) => { let nm = (p.name || 'parte ' + (i + 1)).replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'parte ' + (i + 1); if (used[nm]) nm += ' ' + (i + 1); used[nm] = 1; files.push({ name: 'parti/' + nm + '.stl', data: stlBinary(p.geo) }); }); }
   await saveFile(safeName() + '.zip', zip(files));
 };
-$('#fSave').onclick = () => saveFile(safeName() + '.json', JSON.stringify({ app: 'Forma3D', v: 2, name: $('#pname').value, nodes: S.nodes.filter(n => n.type !== 'mesh') }, null, 1));
+$('#fSave').onclick = () => saveFile(safeName() + '.json', JSON.stringify({ app: 'Forma3D', v: 2, name: $('#pname').value, nodes: S.nodes.filter(n => n.type !== 'mesh'), sketches: S.sketches }, null, 1));
 $('#fOpen').onchange = async e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
   let ns, o; try { o = JSON.parse(await f.text()); ns = sanitize(o.nodes || o.n); } catch { ns = []; }
   if (!ns.length) { toast('File di progetto non valido'); return; }
-  await newProject(ns, String(o.name || f.name.replace(/\.json$/i, '')).slice(0, 60)); toast('Progetto importato sulla scrivania');
+  await newProject(ns, String(o.name || f.name.replace(/\.json$/i, '')).slice(0, 60), false, Array.isArray(o.sketches) ? o.sketches : []); toast('Progetto importato sulla scrivania');
 };
 $('#fImp').onchange = async e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
@@ -3273,20 +3395,20 @@ async function saveNow(fresh = true) {
   clearTimeout(saveT); if (!S.pid || !deskReady) return;
   if (fresh || thumbPid !== S.pid || Date.now() - thumbAt > 8000) { lastThumb = thumbnail(); thumbAt = Date.now(); thumbPid = S.pid; }   // la miniatura costa un render: non a ogni modifica
   const meshes = {}; S.nodes.forEach(n => { if (n.type === 'mesh' && meshStore[n.mid]) meshes[n.mid] = meshStore[n.mid].geo.attributes.position.array; });
-  try { await Desk.put({ id: S.pid, name: $('#pname').value || 'Senza nome', nodes: structuredClone(S.nodes), updated: Date.now(), thumb: lastThumb, meshes, ref: S.ref, sample: !!S.isSample }); }
+  try { await Desk.put({ id: S.pid, name: $('#pname').value || 'Senza nome', nodes: structuredClone(S.nodes), sketches: structuredClone(S.sketches), updated: Date.now(), thumb: lastThumb, meshes, ref: S.ref, sample: !!S.isSample }); }
   catch (e) { console.warn('salvataggio scrivania', e); if (!saveWarned) { saveWarned = true; toast('Non riesco a salvare sulla scrivania (memoria del browser piena?). Esporta il progetto in .json per sicurezza.', 6000); } }
 }
 addEventListener('pagehide', () => saveNow());
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
 
 function loadRecord(rec, keepView) {
-  if (S.tool !== 'select') setTool('select');
+  if (S.tool !== 'select') setTool('select', true);
   for (const [mid, pos] of Object.entries(rec.meshes || {})) if (!meshStore[mid] && pos?.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos instanceof Float32Array ? pos : new Float32Array(pos), 3));
     g.computeVertexNormals(); g.computeBoundingBox(); meshStore[mid] = { geo: g };
   }
   S.pid = rec.id; store.set('f3cur', rec.id);
-  S.nodes = sanitize(rec.nodes); S.ref = rec.ref || null; $('#pname').value = rec.name || 'Senza nome';
+  S.nodes = sanitize(rec.nodes); S.sketches = Array.isArray(rec.sketches) ? rec.sketches : []; S.ref = rec.ref || null; $('#pname').value = rec.name || 'Senza nome';
   S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = !!rec.sample;
   changed(); if (!keepView) setView('iso');
 }
@@ -3296,11 +3418,11 @@ async function openProject(id) {
   if (!rec) { toast('Progetto non trovato'); return; }
   loadRecord(rec); closeModals(); toast('Aperto: ' + rec.name);
 }
-async function newProject(nodes = [], name = 'Nuovo progetto', sample = false) {
+async function newProject(nodes = [], name = 'Nuovo progetto', sample = false, sketches = []) {
   await saveNow();
-  if (S.tool !== 'select') setTool('select');
+  if (S.tool !== 'select') setTool('select', true);
   S.pid = newPid(); store.set('f3cur', S.pid);
-  S.nodes = nodes; S.ref = null; $('#pname').value = name; S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = sample;
+  S.nodes = nodes; S.sketches = sketches; S.ref = null; $('#pname').value = name; S.undo = []; S.redo = []; S.ai = []; endMode(); clearSel(); S.isSample = sample;
   changed(); setView('iso'); await saveNow(); closeModals();
 }
 
@@ -3376,7 +3498,7 @@ function wallPreset(k, H, A, N) {
 function openWall() {
   const n = node(S.sel); if (!n || isMulti()) { toast('Seleziona un oggetto (uno solo) per sagomarne le pareti'); return; }
   if (S.wallEdit === n.id) { closeWall(); return; }
-  if (S.tool === 'sketch') setTool('select');
+  if (S.tool === 'sketch') { setTool('select'); if (S.tool === 'sketch') return; }
   S.wallEdit = n.id; WED.sel = -1; S.face = null; S.edges = []; S.level = 'body'; changed();
 }
 function closeWall() { S.wallEdit = null; WED.drag = null; changed(); }
@@ -3675,7 +3797,7 @@ function sampleModel() {
 }
 const saved = store.get('f3proj', null);
 S.pid = store.get('f3cur', null) || saved?.pid || null;
-if (saved && Array.isArray(saved.n) && saved.n.length) { saved.n.forEach(x => { if (x && x.g === 'staffa') delete x.g; }); S.nodes = sanitize(saved.n); $('#pname').value = saved.name || 'Pezzo'; S.isSample = false; }
+if (saved && Array.isArray(saved.n) && saved.n.length) { saved.n.forEach(x => { if (x && x.g === 'staffa') delete x.g; }); S.nodes = sanitize(saved.n); S.sketches = Array.isArray(saved.k) ? saved.k : []; $('#pname').value = saved.name || 'Pezzo'; S.isSample = false; }
 else { S.nodes = sampleModel(); S.isSample = true; }
 if (narrow.matches) $('#insp').classList.add('min');
 changed(); setView('iso');
@@ -3686,7 +3808,7 @@ changed(); setView('iso');
   if (!rec) { if (!S.pid) { S.pid = newPid(); store.set('f3cur', S.pid); } await saveNow(); return; }
   const cur = S.undo.length ? store.get('f3proj', null) : saved;   // se l'utente ha già cominciato a lavorare, tengo le sue modifiche
   if (cur && cur.pid === rec.id && cur.t > rec.updated)             // la copia veloce è più recente: le aggiungo solo gli STL
-    rec.nodes = [...cur.n, ...(rec.nodes || []).filter(n => n.type === 'mesh')], rec.name = cur.name;
+    rec.nodes = [...cur.n, ...(rec.nodes || []).filter(n => n.type === 'mesh')], rec.name = cur.name, rec.sketches = cur.k || rec.sketches;
   loadRecord(rec, true);
 })();
 if (!store.get('f3seen3', false)) { store.set('f3seen3', true); setTimeout(() => toast('Clic = corpo · Ctrl+clic = faccia · punta uno spigolo per selezionarlo', 6000), 800); }
