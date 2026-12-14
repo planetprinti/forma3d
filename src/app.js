@@ -513,7 +513,6 @@ function sideQuad(P, Q, h, ns, off = 0.03) { const o = V3(ns[0] * off, ns[1] * o
 function segNormal(P, Q) { const dx = Q[0] - P[0], dy = Q[1] - P[1], L = Math.hypot(dx, dy) || 1; return [dy / L, -dx / L]; }
 /* ============ facce vere delle mesh (STL, oggetti forati): regioni di triangoli vicini con normali simili ============
    id 'rp<t>' = faccia piana, 'rc<t>' = superficie curva (t = primo triangolo della regione) */
-const meshFidMap = new Map(), meshFid = (n, fid) => meshFidMap.get(n.mid + '|' + fid) || fid;   // id delle facce dopo una booleana sulla mesh (vecchio → nuovo)
 const meshRegCache = new WeakMap(), mkey = v => `${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`;
 function meshRegions(g) {
   let R = meshRegCache.get(g); if (R) return R;
@@ -542,7 +541,7 @@ function meshRegions(g) {
   R = { of, list, byId, nrm, area, P }; meshRegCache.set(g, R); return R;
 }
 function meshFaceInfo(n, fid, g) {
-  const R = meshRegions(g), reg = R.byId.get(meshFid(n, fid)); if (!reg) return null;
+  const R = meshRegions(g), reg = R.byId.get(fid); if (!reg) return null;
   const { nrm, area, P } = R, tn = t => V3(nrm[3 * t], nrm[3 * t + 1], nrm[3 * t + 2]);
   let big = reg.tris[0]; reg.tris.forEach(t => { if (area[t] > area[big]) big = t; });
   const arr = [], c = V3(); let A = 0;
@@ -556,8 +555,11 @@ function meshFaceInfo(n, fid, g) {
   if (reg.planar) {
     const nn = V3(); reg.tris.forEach(t => nn.addScaledVector(tn(t), area[t])); nn.normalize();
     const [u, v] = basis(nn), [a0, a1] = ext(u, rp), [b0, b1] = ext(v, rp);
-    let lo = Infinity; for (let i = 0; i < pos.count; i++) lo = Math.min(lo, all(i).dot(nn));
-    return { c, n: nn, a: a1 - a0, b: b1 - b0, t: c.dot(nn) - lo, og, edges: [], label: 'Faccia piana' };
+    // spessore: dal centro del triangolo più grande verso l'interno fino alla prima superficie (ripiego: ingombro lungo la normale)
+    const o = P(3 * big).add(P(3 * big + 1)).add(P(3 * big + 2)).divideScalar(3), ray = new THREE.Ray(o.clone().addScaledVector(nn, -1e-4), nn.clone().negate()), hit = V3(), inR = new Set(reg.tris);
+    let th = Infinity; for (let t = 0; t < R.area.length; t++) { if (inR.has(t) || R.area[t] < 1e-7) continue; if (ray.intersectTriangle(P(3 * t), P(3 * t + 1), P(3 * t + 2), false, hit)) th = Math.min(th, hit.distanceTo(o)); }
+    if (!isFinite(th)) { let lo = Infinity; for (let i = 0; i < pos.count; i++) lo = Math.min(lo, all(i).dot(nn)); th = c.dot(nn) - lo; }
+    return { c, n: nn, a: a1 - a0, b: b1 - b0, t: th, og, edges: [], label: 'Faccia piana' };
   }
   // superficie curva: se è un cilindro (foro o perno) trova asse, centro e raggio
   const n1 = tn(big); let n2 = n1, md = 2; reg.tris.forEach(t => { if (area[t] < 1e-7) return; const d = Math.abs(tn(t).dot(n1)); if (d < md) { md = d; n2 = tn(t); } });
@@ -583,25 +585,20 @@ function meshFaceInfo(n, fid, g) {
 }
 /* sposta i vertici della regione (nel sistema del corpo, già scalato) con fn; la mesh nuova va in un nuovo mid (annulla resta possibile) */
 function meshEditRegion(n, fid, fn, pred) {   // pred(v): il vertice sta sulla superficie (prende anche i vertici dei bordi usati solo dalle facce vicine)
-  const g = geoOf(n).g, R = meshRegions(g), reg = R.byId.get(meshFid(n, fid)), src = meshStore[n.mid]?.geo; if (!reg || !src) return false;
+  const g = geoOf(n).g, R = meshRegions(g), reg = R.byId.get(fid), src = meshStore[n.mid]?.geo; if (!reg || !src) return false;
   const keys = new Set(); reg.tris.forEach(t => { for (let e = 0; e < 3; e++) keys.add(mkey(R.P(3 * t + e))); });
   const on = pred || (v => keys.has(mkey(v)));
   const s = [n.p.sx, n.p.sy, n.p.sz], out = src.clone(), op = out.getAttribute('position'), v = V3();
   for (let i = 0; i < op.count; i++) { v.set(op.getX(i) * s[0], op.getY(i) * s[1], op.getZ(i) * s[2]); if (!on(v)) continue; const w = fn(v.clone()); op.setXYZ(i, w.x / s[0], w.y / s[1], w.z / s[2]); }
   op.needsUpdate = true; if (out.getAttribute('normal')) out.deleteAttribute('normal'); out.computeVertexNormals();
-  const om = n.mid, mid = uid(); meshStore[mid] = { geo: out }; n.mid = mid;
-  for (const [k, v] of [...meshFidMap]) if (k.startsWith(om + '|')) meshFidMap.set(mid + k.slice(om.length), v);   // stessa triangolazione: gli id restano
+  const mid = uid(); meshStore[mid] = { geo: out }; n.mid = mid;
   return true;
 }
 function meshPush(n, fid, delta) {
   const fi = faceInfo(n, fid); if (!fi) return;
-  const R = meshRegions(geoOf(n).g), reg = R.byId.get(meshFid(n, fid)); if (!reg) return;
+  const R = meshRegions(geoOf(n).g), reg = R.byId.get(fid); if (!reg) return;
   const rp = []; reg.tris.forEach(t => { for (let e = 0; e < 3; e++) rp.push(R.P(3 * t + e)); });
-  if (fid.startsWith('rp')) {
-    const d = Math.max(delta, -(fi.t - 0.2)), nn = fi.n, d0 = fi.c.dot(nn); let u = V3(1, 0, 0).addScaledVector(nn, -nn.x); if (u.lengthSq() < 0.05) u = V3(0, 1, 0).addScaledVector(nn, -nn.y); u.normalize(); const w = V3().crossVectors(nn, u);
-    const ru = rp.map(p => p.dot(u)), rw = rp.map(p => p.dot(w)), u0 = Math.min(...ru) - 1e-3, u1 = Math.max(...ru) + 1e-3, w0 = Math.min(...rw) - 1e-3, w1 = Math.max(...rw) + 1e-3;
-    meshEditRegion(n, fid, v => v.addScaledVector(nn, d), v => { if (Math.abs(v.dot(nn) - d0) > 2e-3) return false; const a = v.dot(u), b = v.dot(w); return a >= u0 && a <= u1 && b >= w0 && b <= w1; }); return;
-  }
+  if (fid.startsWith('rp')) return meshPushPlane(n, R, reg, fi, delta);
   const c = fi.cyl; if (!c) return;
   const nr = Math.max(0.2, c.r + (c.inner ? -delta : delta)), h2 = c.h / 2 + 1e-3;
   if (MF && Math.abs(nr - c.r) > 1e-4) {   // con Manifold: cilindro/anello sottratto o aggiunto (la triangolazione resta pulita)
@@ -611,10 +608,10 @@ function meshPush(n, fid, delta) {
     const base = geoOf(n).g, t = c.inner ? (grow ? tool(0, nr, c.h + 0.02) : tool(nr, c.r + 0.05, c.h)) : (grow ? tool(nr, c.r + 0.5, c.h) : tool(0, nr, c.h));
     const res = grow ? mfBool([base], [t]) : mfBool([base, t]); t.dispose();
     if (res) {
-      res.computeVertexNormals(); const om = n.mid, mid = uid(); meshStore[mid] = { geo: res }; n.mid = mid; n.p = { sx: 1, sy: 1, sz: 1 };
+      res.computeVertexNormals(); const mid = uid(); meshStore[mid] = { geo: res }; n.mid = mid; n.p = { sx: 1, sy: 1, sz: 1 };
       const g2 = geoOf(n).g, R2 = meshRegions(g2); let nf = null;   // ritrova la nuova parete cilindrica
       for (const r of R2.list) { if (r.planar) continue; const f2 = meshFaceInfo(n, r.id, g2)?.cyl; if (f2 && Math.abs(f2.r - nr) < 0.02 * Math.max(1, nr) && f2.ctr.distanceTo(c.ctr) < 0.05 + c.h / 2) { nf = r.id; break; } }
-      meshRemap(om, mid, R, R2, cur => cur === meshFid({ mid: om }, fid) ? nf : null);
+      meshRemap(n, R, R2, cur => cur === fid ? nf : null);
       return;
     }
   }
@@ -626,20 +623,43 @@ function meshPlaneSig(R, reg) {
   const nn = V3(), c = V3(); let A = 0; reg.tris.forEach(t => { const a = R.area[t]; nn.x += R.nrm[3 * t] * a; nn.y += R.nrm[3 * t + 1] * a; nn.z += R.nrm[3 * t + 2] * a; c.add(R.P(3 * t).add(R.P(3 * t + 1)).add(R.P(3 * t + 2)).multiplyScalar(a / 3)); A += a; });
   nn.normalize(); if (A > 0) c.divideScalar(A); return { nn, c, d: c.dot(nn) };
 }
-function meshRemap(om, mid, R1, R2, special) {
-  const olds = new Set([...R1.list.map(r => r.id), ...[...meshFidMap.keys()].filter(k => k.startsWith(om + '|')).map(k => k.slice(om.length + 1))]);
-  const sig2 = R2.list.filter(r => r.planar).map(r => [r.id, meshPlaneSig(R2, r)]);
-  for (const s of olds) {
-    const cur = meshFid({ mid: om }, s); let nw = special(cur);
-    if (!nw) { const reg = R1.byId.get(cur); if (reg?.planar) { const a = meshPlaneSig(R1, reg); let best = Infinity; for (const [id, b] of sig2) { if (a.nn.dot(b.nn) < 0.9998 || Math.abs(a.d - b.d) > 2e-3) continue; const dd = a.c.distanceToSquared(b.c); if (dd < best) { best = dd; nw = id; } } } else if (R2.byId.has(cur)) nw = cur; }
-    if (nw && nw !== s) meshFidMap.set(mid + '|' + s, nw);
-  }
+function meshRemap(n, R1, R2, special) {
+  const sig2 = R2.list.filter(r => r.planar).map(r => [r.id, meshPlaneSig(R2, r)]), memo = new Map();
+  const to = id => { if (memo.has(id)) return memo.get(id); let nw = special(id); const reg = R1.byId.get(id);
+    if (!nw && reg?.planar) { const a = meshPlaneSig(R1, reg); let best = Infinity; for (const [k, b] of sig2) { if (a.nn.dot(b.nn) < 0.9998 || Math.abs(a.d - b.d) > 2e-3) continue; const dd = a.c.distanceToSquared(b.c); if (dd < best) { best = dd; nw = k; } } }
+    memo.set(id, nw || null); return nw || null; };
+  if (S.sel === n.id && S.face) S.face = to(S.face);   // la faccia scelta segue la mesh nuova (se non c'è più, checkFsel la toglie)
+  S.fsel = S.fsel.map(f => f.id === n.id ? { ...f, fid: to(f.fid) } : f).filter(f => f.fid);
+}
+/* sposta una faccia piana come in un CAD: la faccia trasla lungo la normale, le facce piane vicine si allungano o accorciano restando nel loro piano.
+   Ogni vertice della faccia si muove del minimo che rispetta tutti i piani a cui appartiene; se un triangolo si ribalterebbe lo spostamento viene ridotto. */
+function meshPushPlane(n, R, reg, fi, delta) {
+  const nF = fi.n, planes = new Map();   // chiave vertice → piani (normali) delle regioni piane che lo toccano
+  for (const r of R.list) { if (!r.planar) continue; const nn = V3(); r.tris.forEach(t => { nn.x += R.nrm[3 * t] * R.area[t]; nn.y += R.nrm[3 * t + 1] * R.area[t]; nn.z += R.nrm[3 * t + 2] * R.area[t]; }); nn.normalize();
+    r.tris.forEach(t => { for (let e = 0; e < 3; e++) { const k = mkey(R.P(3 * t + e)); let L = planes.get(k); if (!L) planes.set(k, L = []); if (!L.some(m => m.r === r)) L.push({ r, n: nn }); } }); }
+  const curved = new Set(); R.list.forEach(r => { if (!r.planar) r.tris.forEach(t => { for (let e = 0; e < 3; e++) curved.add(mkey(R.P(3 * t + e))); }); });
+  const dirs = new Map();   // chiave → spostamento per 1 mm
+  reg.tris.forEach(t => { for (let e = 0; e < 3; e++) {
+    const k = mkey(R.P(3 * t + e)); if (dirs.has(k)) continue;
+    const rows = [nF.clone()], rhs = [1];
+    if (!curved.has(k)) for (const m of planes.get(k) || []) { if (m.r === reg) continue; let q = m.n.clone(); rows.forEach(w => q.addScaledVector(w, -q.dot(w) / w.lengthSq())); if (q.length() < 0.05 || rows.length >= 3) continue; rows.push(m.n.clone()); rhs.push(0); }
+    // soluzione di norma minima di N·δ = rhs
+    const N = rows.length, G = []; for (let a = 0; a < N; a++) { G.push([]); for (let b = 0; b < N; b++) G[a].push(rows[a].dot(rows[b])); }
+    let lam; if (N === 1) lam = [1 / G[0][0]]; else if (N === 2) { const det = G[0][0] * G[1][1] - G[0][1] * G[1][0]; lam = [G[1][1] / det, -G[1][0] / det]; } else { const M3 = new THREE.Matrix3().set(...G[0], ...G[1], ...G[2]); if (Math.abs(M3.determinant()) < 1e-9) lam = [1]; else { const v = V3(1, 0, 0).applyMatrix3(M3.invert()); lam = [v.x, v.y, v.z]; } }
+    const dv = V3(); lam.forEach((l, a) => dv.addScaledVector(rows[a], l)); if (dv.length() > 20) dv.copy(nF);   // piani quasi paralleli: niente spostamenti enormi
+    dirs.set(k, dv);
+  } });
+  // riduce lo spostamento se qualche triangolo si ribalta o si schiaccia
+  const T = R.area.length, okAt = d => { const A = V3(), B = V3(); for (let t = 0; t < T; t++) { if (R.area[t] < 1e-6) continue; const p = [0, 1, 2].map(e => { const q = R.P(3 * t + e), m = dirs.get(mkey(q)); return m ? q.addScaledVector(m, d) : q; }); if (!p.some((q, e) => dirs.has(mkey(R.P(3 * t + e))))) continue;
+      const cr = A.subVectors(p[1], p[0]).cross(B.subVectors(p[2], p[0])); if (cr.length() < 1e-6 || cr.normalize().dot(V3(R.nrm[3 * t], R.nrm[3 * t + 1], R.nrm[3 * t + 2])) < 0.5) return false; } return true; };
+  let d = delta; if (!okAt(d)) { let lo = 0, hi = 1; for (let it = 0; it < 24; it++) { const m = (lo + hi) / 2; if (okAt(delta * m)) lo = m; else hi = m; } d = delta * lo * 0.98; if (Math.abs(d) < 1e-3) { toast('La faccia non si può spostare così: le facce vicine si incrocerebbero'); return; } toast('Spostamento ridotto a ' + fmt(Math.abs(d)) + ' mm: oltre, le facce vicine si incrocerebbero'); }
+  meshEditRegion(n, reg.id, v => v.addScaledVector(dirs.get(mkey(v)), d), v => dirs.has(mkey(v)));
 }
 function faceIds(n) {
   const D = geoOf(n).D;
   if (D.k === 'prof') return ['top', 'bot', ...Object.keys(D.ch.list).map(s => 's' + s)];
   if (D.k === 'lathe') return [...('top' in D.corners || 'to' in D.corners ? ['top'] : []), 'bot', 'side', ...(n.type === 'tube' ? ['inner'] : [])];
-  if (D.k === 'mesh') return [...meshRegions(geoOf(n).g).list.map(r => r.id), ...[...meshFidMap.keys()].filter(k => k.startsWith(n.mid + '|')).map(k => k.slice(n.mid.length + 1)), 'x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
+  if (D.k === 'mesh') return [...meshRegions(geoOf(n).g).list.map(r => r.id), 'x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
   return ['surf'];
 }
 const hasGroupSel = (n, fid) => geoOf(n).D.k === 'prof' && /^s\d+$/.test(fid);
@@ -3554,7 +3574,7 @@ S.showDims = store.get('f3dims', true);
 function dims3Key() {
   const n = node(S.sel); if (!n || S.tool === 'sketch' || S.tool === 'measure' || S.preview || S.cut || S.wallEdit || drag || tc.dragging || isMultiFace() || S.level === 'edge') return '';
   const ms = S.face ? [n] : scaleSet();
-  return JSON.stringify([S.sel, S.face, S.level, S.msel, S.tool, ms.map(x => [x.p, x.pos, x.rot, x.tap, x.pts, x.type, x.hid])]);
+  return JSON.stringify([S.sel, S.face, S.level, S.msel, S.tool, ms.map(x => [x.p, x.pos, x.rot, x.tap, x.pts, x.type, x.hid, x.mid])]);
 }
 function dims3d() {
   const n = node(S.sel); if (!n || n.hid) return [];
