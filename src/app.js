@@ -300,7 +300,9 @@ function mfBool(adds, subs = [], ints = []) {
   } catch (e) { console.warn('Manifold: ripiego su three-bvh-csg', e?.message || e); return null; }
   finally { own.forEach(m => { try { m.delete(); } catch { } }); }
 }
-import('manifold-3d').then(m => m.default()).then(w => { w.setup(); MF = w; partCache = new Map(); if (bvhGeoUsed) { clearGeoCache(); bvhGeoUsed = false; } sync(); scheduleCSG(); })
+/* nella versione pubblicata su claude.ai la CDN non si può scaricare con fetch (connect-src): il WASM è incorporato nella pagina come base64 in window.__F3WASM */
+const mfOpts = () => { const b = window.__F3WASM; if (!b) return undefined; const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return { wasmBinary: u }; };
+import('manifold-3d').then(m => m.default(mfOpts())).then(w => { w.setup(); MF = w; partCache = new Map(); if (bvhGeoUsed) { clearGeoCache(); bvhGeoUsed = false; } sync(); scheduleCSG(); })
   .catch(e => console.warn('Manifold non disponibile, uso three-bvh-csg', e?.message || e));
 function buildProf(n, D) {
   const mods = (n.type === 'box' && n.p.r > 0) ? {} : (n.mods || {}); const N = D.pts.length, h = D.h, ch = D.ch;
@@ -1354,7 +1356,7 @@ function renderInspector() {
   ${n.hole && holeScope(n) ? (() => { const others = S.nodes.filter(x => !x.hole && !x.cut && x.g !== n.g && boxOfNode(x).intersectsBox(boxOfNode(n))); return `<div class="card"${others.length ? ' style="border-color:#f59e0b"' : ''}><div style="font-size:12.5px">Fa parte di un pezzo: fora <b>solo quel pezzo</b>${others.length ? `, non ${others.slice(0, 3).map(x => '«' + esc(x.name) + '»').join(', ')} che attraversa` : ''}.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-act="holeall">Fora tutti i corpi che attraversa</button></div></div>`; })() : ''}
   ${n.hole ? '' : `<div class="row" style="margin:4px 0 6px">${COLORS.map(c => `<button class="sw ${n.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="Colore"></button>`).join('')}</div>`}
   <h4>Azioni</h4>
-  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${n.sk ? '<button class="btn sm" data-act="editsk">Modifica contorno</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
+  <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button>${skOfNode(n) ? '<button class="btn sm" data-act="resk" title="Riapre lo schizzo da cui è nato questo oggetto: «Crea solido 3D» lo ricostruisce">Modifica schizzo</button>' : ''}${n.sk ? '<button class="btn sm" data-act="editsk">Modifica contorno</button>' : ''}<button class="btn sm" data-act="wall" title="Disegna il profilo laterale delle pareti (onde, botte, svasature…)">Modifica pareti</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Nasconde l'oggetto (resta nel progetto; Maiusc+H)">Nascondi</button><button class="btn sm" data-act="mir-x">Specchia X</button><button class="btn sm" data-act="mir-y">Specchia Y</button><button class="btn sm" data-act="drop">Appoggia</button>${canSeparate(n) ? `<button class="btn sm" data-act="separate" title="${n.g ? 'Il pezzo torna in corpi indipendenti' : 'Un corpo per ogni parte staccata dell\'STL'}">Separa</button>` : ''}${n.g ? '<button class="btn sm" data-act="unjoin" title="Toglie solo questo corpo dal pezzo">Separa dal pezzo</button>' : ''}<button class="btn sm red" data-act="del">Elimina</button></div>
   ${skListHtml(S.sketches.filter(x => x.host === n.id))}
   <h4>Dividi in due</h4>
   <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
@@ -1508,12 +1510,33 @@ function selPieces() {
   const by = new Map(); selIds().map(node).filter(Boolean).forEach(n => { const k = n.g || n.id; if (!by.has(k)) by.set(k, { key: k, ms: groupOf(n) }); });
   return [...by.values()].map(u => { const m0 = u.ms.find(x => !x.hole && !x.isx) || u.ms[0]; return { ...u, name: u.ms.length > 1 ? 'Pezzo ' + m0.name : m0.name, solid: u.ms.some(x => !x.hole && !x.isx) }; });
 }
+/* corpi nati da uno schizzo (n.from = id dello schizzo), anche dentro i pezzi già fusi (n.src) */
+const hasFrom = (n, id) => n.from === id || (n.src || []).some(x => hasFrom(x, id));
+const skOfNode = n => { if (n.from && S.sketches.some(k => k.id === n.from)) return n.from; for (const x of n.src || []) { const k = skOfNode(x); if (k) return k; } return null; };
+const deepNodes = list => list.flatMap(n => [n, ...deepNodes(n.src || [])]);
+/* sfonde i pezzi fusi che contengono corpi dello schizzo id (rimettendo i corpi d'origine dove il pezzo è ora) e toglie i corpi dello schizzo.
+   Restituisce il g dei corpi tolti (il pezzo su cui lo scasso era disegnato) */
+function unbakeSketch(id) {
+  let g = null;
+  for (let guard = 0; guard < 50; guard++) {
+    const m = S.nodes.find(x => x.src && !x.from && hasFrom(x, id)); if (!m) break;
+    const D = matOf(m).multiply(new THREE.Matrix4().fromArray(m.srcM || matOf(m).toArray()).invert()), src = structuredClone(m.src);
+    src.forEach(x => setFromMatrix(x, D.clone().multiply(matOf(x))));
+    const host = src.find(x => !x.hole && !hasFrom(x, id)) || null;
+    S.sketches.forEach(k => { if (k.host === m.id) { const F = skWorld(k); k.host = host?.id || null; k.f = skLocal(F, host); } });
+    S.nodes.splice(S.nodes.indexOf(m), 1, ...src);
+    if (S.sel === m.id) S.sel = null; S.msel = S.msel.filter(i => i !== m.id);
+  }
+  S.nodes = S.nodes.filter(x => { if (x.from !== id) return true; if (x.g && (x.hole || !g)) g = x.hole ? x.g : g || x.g; return false; });
+  return g;
+}
 function bakePiece(ms, geo0) {   // un pezzo con fori/intersezioni → un solo corpo mesh con la forma risultante
   const hs = ms.filter(x => x.hole), mem = ms.filter(x => !x.hole);
   const geo = geo0 || partGeo(mem, hs, csgEval()).geo; geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3());
   const g = geo.clone().translate(-c.x, -c.y, -c.z); g.deleteAttribute('normal'); g.computeVertexNormals();
   const mid = uid(); meshStore[mid] = { geo: g }; const m0 = mem.find(x => !x.isx) || ms[0];
   const n = { id: uid(), name: (ms.length > 1 ? 'Pezzo ' : '') + m0.name, type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: false, color: m0.color || COLORS[0], mid };
+  n.src = structuredClone(ms); n.srcM = matOf(n).toArray().map(r4);   // ricetta: i corpi d'origine e dove stava il pezzo (per ricostruirlo dallo schizzo)
   if (ms.length === 1 && ms[0].g) n.g = ms[0].g;
   S.nodes.splice(S.nodes.indexOf(ms[0]), 1, n); S.nodes = S.nodes.filter(x => !ms.includes(x)); return [n];
 }
@@ -2004,6 +2027,7 @@ $('#insp').addEventListener('click', e => {
   else if (a === 'mate') { const fa = S.face && S.face !== 'sides' ? S.face : bottomFace(n); startMode({ kind: 'mate', id: n.id, fid: fa }); if (S.face !== fa) { S.face = fa; S.level = 'face'; S.edges = []; changed(); } }
   else if (a === 'join') startMode({ kind: 'join', id: n.id });
   else if (a === 'editsk') { S.skEditReq = n.id; setTool('sketch'); }
+  else if (a === 'resk') { const k = skOfNode(n); if (k) { S.skOpenReq = k; setTool('sketch'); } }
   else if (a === 'wall') openWall();
   else if (a === 'unjoin') commit(() => { unjoin(n); S.level = 'body'; });
   else if (a === 'holeall') { commit(() => { unjoin(n); S.level = 'body'; }); toast('Ora il foro toglie materiale da tutti i corpi che attraversa'); }
@@ -2163,7 +2187,7 @@ function startSketch() {
   else { setPlane(GROUND, null); SKD.pick = true; SKD.need = true; }   // prima si sceglie per forza dove disegnare
   SKD.base = skState();
   if (opened) setTimeout(() => toast(`Riaperto «${opened.name}»: continua a disegnare (tocca un contorno per modificarlo)`, 3500), 0);
-  if (!ed) { skOpt.op = 'new'; skOpt.dir = 'out'; }   // ogni nuovo schizzo parte da «Nuovo corpo, verso fuori»
+  if (!ed && !opened?.opt) { skOpt.op = 'new'; skOpt.dir = 'out'; }   // ogni nuovo schizzo parte da «Nuovo corpo, verso fuori»
   clearSel(); endMode(); S.preview = false; syncPreviewBtn(); $('#sketchbar').classList.add('on'); document.body.classList.add('sketching');
   if (!SKD.need) lookAtPlane(); changed(); drawSketch();
   if (SKD.need) toast('Scegli dove disegnare: clic su una faccia piana di un oggetto o sul piano di stampa (oppure un piano base nel pannello)', 4500);
@@ -2233,13 +2257,15 @@ function skFindKept(P, hostId) {   // schizzo memorizzato su questo stesso piano
 function skLoadKept(s, host) {   // apre lo schizzo memorizzato: il piano diventa il suo, i contorni tornano modificabili
   const F = skWorld(s), h = host || node(s.host); setPlane({ ...SK, o: F.o, u: F.u, v: F.v, n: F.n }, h && meshById[h.id] ? h : null);
   SKD.loops = structuredClone(s.loops); SKD.pts = []; SKD.closed = false; SKD.skid = s.id; SKD.kHost = s.host || null;
+  if (s.opt) Object.assign(skOpt, s.opt);   // altezza, direzione e operazione con cui era stato estruso
 }
+const skRebuild = () => !!SKD.skid && !SKD.edit && deepNodes(S.nodes).some(x => x.from === SKD.skid);   // lo schizzo ha già dei corpi: «Crea solido 3D» li ricostruisce
 const skAllLoops = () => [...SKD.loops, ...(SKD.pts.length >= 2 ? [{ pts: SKD.pts, closed: SKD.closed }] : [])].map(L => structuredClone({ pts: L.pts, closed: L.closed }));
 function skStore(o) {   // {id, loops, plane, host}: salva (o aggiorna) lo schizzo; senza contorni lo elimina
   let s = S.sketches.find(x => x.id === o.id);
   if (!o.loops.length) { if (s) S.sketches = S.sketches.filter(x => x !== s); return null; }
   if (!s) { let k = S.sketches.length + 1; while (S.sketches.some(x => x.name === 'Schizzo ' + k)) k++; s = { id: uid(), name: 'Schizzo ' + k }; S.sketches.push(s); }
-  Object.assign(s, { host: o.host?.id || null, f: skLocal(o.plane, o.host), loops: o.loops, wf: frameOut(o.plane) }); delete s.hid; return s;
+  Object.assign(s, { host: o.host?.id || null, f: skLocal(o.plane, o.host), loops: o.loops, wf: frameOut(o.plane) }); if (o.opt) s.opt = o.opt; delete s.hid; return s;
 }
 const skDirty = () => !SKD.need && skState() !== SKD.base;
 let skExitTo = null;
@@ -3057,7 +3083,8 @@ function finishSketch() {
   its = skNest(fixed);
   const PL = SK;   // il piano va preso ora: setTool('select') chiude lo schizzo e lo riporta al piano di stampa
   if (skOpt.op === 'cut' && SKD.host && !SKD.edit && skOpt.dir === 'out') skOpt.dir = 'in';   // uno scasso «fuori» dalla faccia non scaverebbe niente
-  const [z0, z1] = skSpan(), cut = skOpt.op === 'cut', host = node(SKD.host), ed = node(SKD.edit), join = skOpt.op === 'join' && host;
+  const rebuild = skRebuild() ? SKD.skid : null;
+  const [z0, z1] = skSpan(), cut = skOpt.op === 'cut', ed = node(SKD.edit); let host = node(SKD.host); const join = skOpt.op === 'join' && (host || rebuild);
   const [h0, h1] = skSpan(false);   // i fori dentro un contorno sporgono un poco per un taglio pulito (non verso il pezzo a cui si uniscono)
   const holeSpan = join ? (Math.abs(h1) >= Math.abs(h0) ? [h0, h1 + 0.1] : [h0 - 0.1, h1]) : [h0 - 0.1, h1 + 0.1];
   const mk = (a, hole, [s0, s1]) => {
@@ -3070,33 +3097,39 @@ function finishSketch() {
     if (sk) data.sk = sk.map(q => ({ ...q, p: [r2(q.p[0] - cx), r2(q.p[1] - cy)] }));
     return { data, M4: new THREE.Matrix4().makeBasis(PL.u, PL.v, PL.n).setPosition(PL.o.clone().addScaledVector(PL.u, cx).addScaledVector(PL.v, cy).addScaledVector(PL.n, (s0 + s1) / 2)) };
   };
-  const keep = ed ? null : { id: SKD.skid, loops: skAllLoops(), host: SKD.kHost ?? SKD.host };
+  const keep = ed ? null : { id: SKD.skid, loops: skAllLoops(), host: SKD.kHost ?? SKD.host, opt: { h: skOpt.h, dir: skOpt.dir, op: skOpt.op } };
   setTool('select', true);
-  const made = []; let nh = 0, skipped = 0;
+  const made = [], created = []; let nh = 0, skipped = 0;
   commit(() => {
     if (ed) {
       const { data, M4 } = mk(its.find(a => a.L.act) || its[0], cut, [z0, z1]);
       if (ed.pts.length !== data.pts.length) delete ed.mods;   // stessi vertici: i raccordi restano validi
       Object.assign(ed, data); if (!data.sk) delete ed.sk; setFromMatrix(ed, M4); made.push(ed);
     } else {
+      let oldName = null, oldColor = null;
+      if (rebuild) {   // lo schizzo aveva già fatto dei corpi: si tolgono (aprendo i pezzi fusi che li contengono) e si rifanno
+        const olds = deepNodes(S.nodes).filter(x => x.from === rebuild); oldName = olds.find(x => !x.hole)?.name || null; oldColor = olds.find(x => !x.hole)?.color || null;
+        const g0 = unbakeSketch(rebuild); host = (g0 && S.nodes.find(x => !x.hole && x.g === g0)) || (node(keep.host) && !node(keep.host).hole ? node(keep.host) : null);
+        if (keep && !node(keep.host)) keep.host = host?.id || null;
+      }
       let k = S.nodes.filter(x => x.type === 'extrude').length;
-      const add = (a, hole, span, name) => { const { data, M4 } = mk(a, hole, span); const n = { id: uid(), name, pos: [0, 0, 0], rot: [0, 0, 0], color: host && !host.hole ? host.color : COLORS[0], ...data }; setFromMatrix(n, M4); S.nodes.push(n); return n; };
+      const add = (a, hole, span, name) => { const { data, M4 } = mk(a, hole, span); const n = { id: uid(), name, pos: [0, 0, 0], rot: [0, 0, 0], color: oldColor || (host && !host.hole ? host.color : COLORS[0]), ...data }; setFromMatrix(n, M4); S.nodes.push(n); created.push(n); return n; };
       for (const a of its.filter(x => x.depth % 2 === 0)) {
-        const n = add(a, cut, [z0, z1], (cut ? 'Scasso ' : 'Estrusione ') + (++k)); made.push(n);
+        const n = add(a, cut, [z0, z1], (made.length === 0 && oldName ? oldName.replace(/ forato$/, '') : (cut ? 'Scasso ' : 'Estrusione ') + (++k))); made.push(n);
         if (cut && host && !host.hole) n.g = host.g || (host.g = 'p' + uid().slice(1));   // lo scasso scava solo il pezzo su cui è disegnato
         const kids = its.filter(b => b.par === a);
         if (cut) { skipped += kids.length; continue; }
         const holes = kids.map(b => add(b, true, holeSpan, 'Foro ' + (++k))); nh += holes.length;
         if (holes.length) { const g = 'p' + uid().slice(1); [n, ...holes].forEach(x => x.g = g); }   // i fori dello schizzo bucano solo il proprio solido
-        if (join) joinInto([n, ...holes], host);
+        if (join && host) joinInto([n, ...holes], host);
       }
     }
-    if (keep) skStore({ id: keep.id, loops: keep.loops, plane: PL, host: node(keep.host) || made[0] });   // lo schizzo resta e segue l'oggetto
+    if (keep) { const k = skStore({ id: keep.id, loops: keep.loops, plane: PL, host: node(keep.host) || made[0], opt: keep.opt }); if (k) created.forEach(x => x.from = k.id); }   // lo schizzo resta e segue l'oggetto; i corpi ricordano da quale schizzo vengono
     setMulti(made.map(x => x.id)); if (made.length === 1 && made[0].g) S.level = 'part'; S.isSample = false;
   });
   setView('iso');
   const what = made.length > 1 ? `${made.length} ${cut ? 'scassi' : 'solidi'} creati` : null, hs = nh ? ` con ${nh} ${nh === 1 ? 'foro' : 'fori'}` : '';
-  toast(ed ? 'Schizzo aggiornato' : (what || (host ? (cut ? `Scavato ${fmt(skOpt.h)} mm in «${host.name}»` : join ? `Aggiunto a «${host.name}»` : `Solido creato su «${host.name}» (corpo separato)`) : `Solido creato: ${fmt(z1 - z0)} mm`)) + hs + (skipped ? ' · i contorni interni non servono nello scasso' : '') + (nx ? ' · un contorno si incrociava ed è stato diviso nelle sue parti' : ''), 3500);
+  toast(ed ? 'Schizzo aggiornato' : rebuild ? 'Pezzo ricostruito dallo schizzo' + (made.length > 1 ? ` (${made.length} solidi)` : '') : (what || (host ? (cut ? `Scavato ${fmt(skOpt.h)} mm in «${host.name}»` : join ? `Aggiunto a «${host.name}»` : `Solido creato su «${host.name}» (corpo separato)`) : `Solido creato: ${fmt(z1 - z0)} mm`)) + hs + (skipped ? ' · i contorni interni non servono nello scasso' : '') + (nx ? ' · un contorno si incrociava ed è stato diviso nelle sue parti' : ''), 3500);
 }
 
 /* pannello nell'ispettore */
@@ -3112,7 +3145,7 @@ function renderSketchPanel(el) {
   }
   const N = SKD.pts.length, P = N > 2 ? skPoly(true) : null, sel = SKD.pts[SKD.sel], sh = SHAPES[skOpt.shape] || SHAPES.rect, its = skItems(), nh = its.filter(a => a.depth % 2).length;
   const fld = (lab, id, val, step = 0.5) => `<div class="fld"><label>${lab}</label><input type="number" inputmode="decimal" step="${step}" id="${id}" value="${esc(val)}"></div>`;
-  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${SKD.edit ? 'Modifica schizzo' : 'Schizzo'}</h3><div class="sub" style="margin:0">Piano: ${esc(SK.label)}</div></div><button class="ib" data-skact="exit" title="Esci dallo schizzo"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${SKD.edit || skRebuild() ? 'Modifica schizzo' : 'Schizzo'}</h3><div class="sub" style="margin:0">Piano: ${esc(SK.label)}</div>${skRebuild() ? '<div class="sub" style="margin:2px 0 0;color:var(--acc,#3b82f6)">«Crea solido 3D» ricostruisce il pezzo con le modifiche</div>' : ''}</div><button class="ib" data-skact="exit" title="Esci dallo schizzo"><svg class="ic"><use href="#i-x"/></svg></button></div>
   ${SKD.edit ? '' : `<div class="row" style="margin-top:8px"><button class="btn sm ${SKD.pick ? 'pri' : ''}" data-skact="pick">Cambia faccia…</button></div><details style="margin-top:4px"><summary style="font-size:12.5px;cursor:pointer;color:var(--mute)">Piani base</summary>${planeBtns}</details>`}
   <p class="hint">${skOpt.mode === 'rot' ? '<b>Ruota</b>: clic su una forma (Maiusc+clic per aggiungerne), poi trascina per ruotarla attorno al suo centro; Maiusc = scatti di 15°. Per un angolo esatto usa «Ruota °» qui sotto.' : skOpt.mode === 'sel' ? '<b>Sposta</b>: scegli le forme da spostare, ridimensionare, ruotare, copiare o unire.' : skOpt.mode === 'meas' ? '<b>Misura</b>: clic su due punti.' : SHAPES[skOpt.mode] ? `<b>${SHAPES[skOpt.mode].t}</b>: trascina sul piano per disegnarlo, un clic lo inserisce con le misure qui sotto.` : skOpt.mode === 'spline' ? '<b>Spline</b>: clic per i punti, la curva passa morbida per ognuno (maniglie automatiche).' : '<b>Linea</b>: clic = punto ad angolo, <b>clic e trascina</b> = punto curvo; tocca il primo punto per chiudere.'} <b>Premi su un lato e trascinalo</b> per piegarlo in curva (doppio clic = curva ↔ dritto); trascina i punti per spostarli; Alt+trascina un lato = sposta il contorno; Maiusc = angoli a 15°.${SKD.edit ? '' : ' Più contorni: quelli dentro un altro diventano fori.'}</p>
   <h4>Punto preciso (mm, sul piano)</h4>
@@ -3962,7 +3995,7 @@ let deskReady = false;
 async function saveNow(fresh = true) {
   clearTimeout(saveT); if (!S.pid || !deskReady) return;
   if (fresh || thumbPid !== S.pid || Date.now() - thumbAt > 8000) { lastThumb = thumbnail(); thumbAt = Date.now(); thumbPid = S.pid; }   // la miniatura costa un render: non a ogni modifica
-  const meshes = {}; S.nodes.forEach(n => { if (n.type === 'mesh' && meshStore[n.mid]) meshes[n.mid] = meshStore[n.mid].geo.attributes.position.array; });
+  const meshes = {}; deepNodes(S.nodes).forEach(n => { if (n.type === 'mesh' && meshStore[n.mid]) meshes[n.mid] = meshStore[n.mid].geo.attributes.position.array; });   // anche quelli delle ricette dei pezzi fusi
   try { await Desk.put({ id: S.pid, name: $('#pname').value || 'Senza nome', nodes: structuredClone(S.nodes), sketches: structuredClone(S.sketches), updated: Date.now(), thumb: lastThumb, meshes, ref: S.ref, sample: !!S.isSample }); }
   catch (e) { console.warn('salvataggio scrivania', e); if (!saveWarned) { saveWarned = true; toast('Non riesco a salvare sulla scrivania (memoria del browser piena?). Esporta il progetto in .json per sicurezza.', 6000); } }
 }
@@ -4217,6 +4250,9 @@ function sanitize(list) {
     if (typeof r.g === 'string' && /^[\w-]{1,24}$/.test(r.g)) n.g = r.g;
     if (r.cut && n.hole) n.cut = true;
     if (r.hid) n.hid = true;
+    if (typeof r.from === 'string' && /^[\w-]{1,24}$/.test(r.from)) n.from = r.from;
+    if (r.baked) n.baked = 1;
+    if (Array.isArray(r.src) && r.src.length && Array.isArray(r.srcM) && r.srcM.length === 16 && r.srcM.every(v => isFinite(v))) { const src = sanitize(r.src); if (src.length) { n.src = src; n.srcM = r.srcM.map(Number); } }
     if (typeof r.isx === 'string' && /^[\w-]{1,24}$/.test(r.isx) && !n.hole) n.isx = r.isx;
     const W = r.wall; if (W && W.H > 0 && W.H < 5000 && Array.isArray(W.pts) && W.pts.length >= 2 && W.pts.length <= 120) {
       const pair = a => Array.isArray(a) && a.length === 2 && a.every(v => isFinite(v) && Math.abs(v) < 5000) ? [r2(+a[0]), r2(+a[1])] : null;
@@ -4305,7 +4341,7 @@ $('#aiform').addEventListener('submit', async e => {
   if (aiCtl) { aiCtl.abort(); return; }
   const q = $('#aiq').value.trim(); if (!q || !sample) return;
   const b = modelBox();
-  const model = S.nodes.map(n => { const o = { ...n }; delete o.mid; delete o.sk; if (o.wall) o.wall = true; return o; });
+  const model = S.nodes.map(n => { const o = { ...n }; delete o.mid; delete o.sk; delete o.src; delete o.srcM; if (o.wall) o.wall = true; return o; });
   const hist = S.ai.slice(-4).map(h => `- Utente: ${h.q}\n  Tu: ${h.a}`).join('\n');
   const input = `${PROMPT}
 
@@ -4324,7 +4360,7 @@ RICHIESTA DELL'UTENTE: ${q}`;
     const msg = String(res?.message || '').slice(0, 600);
     if (res && Array.isArray(res.nodes)) {
       const ns = sanitize(res.nodes);
-      ns.forEach(x => { const o = node(x.id); if (o?.sk && x.type === 'extrude' && JSON.stringify(o.pts) === JSON.stringify(x.pts)) x.sk = o.sk; if (o?.wall && x.type === o.type) x.wall = o.wall; });
+      ns.forEach(x => { const o = node(x.id); if (o?.sk && x.type === 'extrude' && JSON.stringify(o.pts) === JSON.stringify(x.pts)) x.sk = o.sk; if (o?.wall && x.type === o.type) x.wall = o.wall; if (o?.src && x.type === o.type && x.mid === o.mid) { x.src = o.src; x.srcM = o.srcM; } if (o?.from && x.type === o.type) x.from = o.from; });
       if (!ns.length && S.nodes.length) throw { code: 'empty_model' };
       pushUndo();
       const keep = ns.find(n => n.id === S.sel), mk = S.msel.filter(id => ns.some(n => n.id === id)); S.nodes = ns; if (mk.length > 1) setMulti(mk); else if (!keep) clearSel(); else { if (S.face && S.face !== 'sides' && !faceIds(keep).includes(S.face)) S.face = null; const E = geoOf(keep).E.map(x => x.id); S.edges = S.edges.filter(x => E.includes(x)); if (!S.edges.length && S.level === 'edge') S.level = 'body'; }
