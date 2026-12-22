@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Forma3D 2 – CAD per stampa 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Forma3D 2: tema scuro. Vista 3D a tutto schermo, strumenti a sinistra, pannello contestuale a destra, cronologia in basso. */
+:root{color-scheme:dark;--bg:#15171b;--panel:#1e2127f2;--panel2:#262a31;--ink:#e9edf2;--mute:#97a1ac;--line:#343a43;--acc:#3b82f6;--acc2:#1d2a45;--red:#ef4444;--ok:#22c55e;--warn:#f5b342}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:16px;height:16px;color:var(--mute)}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:50px 1fr 54px}
+.top{display:flex;align-items:center;gap:4px;padding:0 10px;border-bottom:1px solid var(--line);background:#1a1d22}
+.brand{font:700 17px/1 'Inter Tight',sans-serif;display:flex;align-items:center;gap:8px;margin-right:8px;white-space:nowrap}
+.brand b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--acc);color:#fff;font-size:14px}
+.brand small{font:600 11px Inter;color:var(--mute);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+#pname{border:0;background:transparent;font-weight:600;width:min(240px,28vw);padding:6px;border-radius:8px}
+#pname:focus{outline:2px solid var(--acc);background:var(--acc2)}
+.sp{flex:1}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;min-width:38px;padding:0 10px;border:1px solid transparent;border-radius:10px;background:transparent;white-space:nowrap}
+.ib:hover{background:var(--panel2)}.ib.on{background:var(--acc2);color:#cfe0ff;border-color:#2c4a85}
+.ib:focus-visible,.btn:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.red{color:#ff8a8a}.btn.on{background:var(--acc2);border-color:var(--acc)}
+.btn.big{height:42px;padding:0 18px;font-weight:600}
+#vp{position:relative;overflow:hidden;touch-action:none}
+#vp canvas{display:block;width:100%;height:100%;outline:none}
+.float{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px #0006;backdrop-filter:blur(10px)}
+#tools{left:12px;top:12px;display:flex;flex-direction:column;gap:2px;padding:6px}
+#tools .ib{width:44px;height:44px;padding:0}
+#tools .sep{height:1px;background:var(--line);margin:4px 2px}
+#items{left:72px;top:12px;width:220px;max-height:calc(100% - 24px);overflow:auto;padding:10px 10px 12px}
+#items h4{margin:6px 4px 4px}
+.li{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:8px;min-height:34px}
+.li:hover{background:var(--panel2)}.li.on{background:var(--acc2)}.li.off .nm{color:var(--mute);text-decoration:line-through}
+.li .nm{flex:1;text-align:left;border:0;background:none;padding:6px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.li .dot{width:12px;height:12px;border-radius:3px;flex:none}
+.eye{border:0;background:none;color:var(--mute);padding:4px;border-radius:6px;display:flex}.eye:hover{color:var(--ink)}
+#ctx{right:12px;top:12px;width:300px;max-height:calc(100% - 24px);overflow-y:auto;padding:14px}
+#ctx h3{font:600 15px/1.25 'Inter Tight',sans-serif;margin:0 0 2px}
+.sub{color:var(--mute);font-size:12.5px;margin:0 0 10px}
+h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.hint{font-size:12.5px;color:var(--mute);margin:8px 0 0}
+.bad{color:#ff8a8a}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.fld{display:flex;flex-direction:column;gap:2px}
+.fld label{font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fld input{height:36px;border:1px solid var(--line);border-radius:8px;background:#14161a;padding:0 8px;font-size:15px;width:100%;font-variant-numeric:tabular-nums}
+.fld .btn{height:36px;justify-content:center}
+.seg{display:flex;background:#14161a;border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{flex:1;border:0;background:none;border-radius:7px;padding:6px 8px;font-size:12.5px;font-weight:500;color:var(--mute);white-space:nowrap}
+.seg.ops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg button.on{background:var(--acc);color:#fff}.seg button.cur{color:var(--ink);box-shadow:inset 0 0 0 1px var(--acc)}
+.tgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+.tbtn{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:12px}
+.tbtn:hover{border-color:var(--acc)}.tbtn.on{background:var(--acc2);border-color:var(--acc)}
+.steps{margin:10px 0 0;padding-left:18px;color:var(--mute);font-size:12.5px}.steps li{margin:4px 0}.steps b{color:var(--ink);font-weight:600}
+.sw{width:26px;height:26px;border-radius:50%;border:2px solid #1e2127;box-shadow:0 0 0 1px var(--line);padding:0}
+.sw.on{box-shadow:0 0 0 2px var(--acc)}
+#views{left:50%;transform:translateX(-50%);top:12px;display:flex;padding:4px;gap:2px}
+#views .ib{height:32px;min-width:32px;font-size:12px;font-weight:600;padding:0 9px}
+#hist{display:flex;align-items:center;gap:4px;padding:0 12px;border-top:1px solid var(--line);background:#1a1d22;overflow-x:auto;white-space:nowrap}
+#hist .hlab{font-size:11.5px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;margin-right:6px}
+.hi{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);font-size:13px;flex:none}
+.hi .ic{width:16px;height:16px;color:var(--mute)}
+.hi:hover{border-color:var(--acc)}.hi.on{background:var(--acc2);border-color:var(--acc)}.hi.err{border-color:var(--red);color:#ff9a9a}
+.harr{color:#4b525c;flex:none}.hempty{color:var(--mute);font-size:12.5px}
+#dims{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
+.dim,.dimedit{position:absolute;left:0;top:0;pointer-events:auto;background:#1e2127;color:var(--ink);border:1.5px dashed #6b7686;font:600 12px/1 Inter;padding:4px 6px;border-radius:6px;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:text}
+.dim.fix{border:1.5px solid var(--warn);color:#ffd28a}
+.dimedit{width:76px;border:2px solid var(--acc);font-size:13px;outline:none}
+#arwLbl{position:absolute;left:0;top:0;z-index:4;pointer-events:none;background:var(--acc);color:#fff;font:600 12.5px/1 Inter;padding:5px 7px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#dimIn{position:absolute;z-index:5;width:110px;height:30px;border:2px solid var(--acc);border-radius:8px;background:#14161a;padding:0 8px;font:600 13px Inter;font-variant-numeric:tabular-nums;pointer-events:auto}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#2b3039;border:1px solid var(--line);padding:9px 14px;border-radius:10px;z-index:9;box-shadow:0 6px 20px #0007;max-width:90%}
+#loading{position:absolute;inset:0;display:grid;place-items:center;background:#15171bcc;z-index:8;font-weight:600}
+#help{position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:20}
+#help .card{width:min(640px,94vw);max-height:88vh;overflow:auto;background:#1e2127;border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+#help h2{font:700 19px 'Inter Tight';margin:0 0 6px}#help h3{font-size:14px;margin:16px 0 4px}#help p,#help li{color:#c5ccd5;font-size:13.5px}
+kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;background:#14161a}
+@media (max-width:760px){#ctx{top:auto;bottom:12px;right:8px;left:8px;width:auto;max-height:45%}#items{display:none}#views{top:auto;bottom:calc(45% + 20px)}.hide-s{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-sel" viewBox="0 0 24 24"><path d="M5 3l13 8-6 1.5L9 19z"/></symbol>
+ <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/></symbol>
+ <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></symbol>
+ <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
+ <symbol id="i-arc" viewBox="0 0 24 24"><path d="M4 18A9 9 0 0 1 20 18"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="18" r="1.6"/></symbol>
+ <symbol id="i-poly" viewBox="0 0 24 24"><path d="M7 4h10l4 8-4 8H7l-4-8z"/></symbol>
+ <symbol id="i-ext" viewBox="0 0 24 24"><path d="M4 17l8 4 8-4-8-4z"/><path d="M12 13V3M9 6l3-3 3 3"/></symbol>
+ <symbol id="i-sketch" viewBox="0 0 24 24"><path d="M3 17l6-12 5 8 3-4 4 8z"/></symbol>
+ <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
+ <symbol id="i-bool" viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+ <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><path d="M4 21L20 3"/></symbol>
+ <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+ <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+ <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 1-1 1.7M12 17h.01"/></symbol>
+ <symbol id="i-items" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><rect x="3" y="4.5" width="3" height="3" rx=".6"/><rect x="3" y="10.5" width="3" height="3" rx=".6"/><rect x="3" y="16.5" width="3" height="3" rx=".6"/></symbol>
+ <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M12 11v6M9 14h6"/></symbol>
+ <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+ <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4zM8 4v5h7V4M8 20v-6h8v6"/></symbol>
+ <symbol id="i-stl" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
+</svg>
+<div id="app">
+ <header class="top">
+  <div class="brand"><b>F</b><span>Forma3D</span><small>2 · prova</small></div>
+  <input id="pname" value="Progetto senza nome" aria-label="Nome progetto">
+  <div class="sp"></div>
+  <button class="ib" id="bUndo" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+  <button class="ib" id="bRedo" title="Ripeti (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+  <button class="ib" id="bItems" title="Elementi: corpi e schizzi"><svg class="ic"><use href="#i-items"/></svg><span class="hide-s">Elementi</span></button>
+  <button class="ib" id="bNew" title="Nuovo progetto"><svg class="ic"><use href="#i-new"/></svg></button>
+  <button class="ib" id="bOpen" title="Apri un progetto salvato"><svg class="ic"><use href="#i-open"/></svg></button>
+  <button class="ib" id="bSave" title="Salva il progetto (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg></button>
+  <button class="ib" id="bStl" title="Esporta STL per la stampa"><svg class="ic"><use href="#i-stl"/></svg><span class="hide-s">STL</span></button>
+  <button class="ib" id="bHelp" title="Guida"><svg class="ic"><use href="#i-help"/></svg></button>
+  <input type="file" id="fileIn" accept=".json,application/json" hidden>
+ </header>
+ <main id="vp">
+  <div class="float" id="tools">
+   <button class="ib on" data-tool="select" title="Seleziona (V, Esc)"><svg class="ic"><use href="#i-sel"/></svg></button>
+   <div class="sep"></div>
+   <button class="ib" data-tool="line" title="Linea (L)"><svg class="ic"><use href="#i-line"/></svg></button>
+   <button class="ib" data-tool="rect" title="Rettangolo (R)"><svg class="ic"><use href="#i-rect"/></svg></button>
+   <button class="ib" data-tool="circle" title="Cerchio (C)"><svg class="ic"><use href="#i-circle"/></svg></button>
+   <button class="ib" data-tool="arc" title="Arco (A)"><svg class="ic"><use href="#i-arc"/></svg></button>
+   <button class="ib" data-tool="poly" title="Poligono (P)"><svg class="ic"><use href="#i-poly"/></svg></button>
+  </div>
+  <div class="float" id="items" hidden><div id="itemsList"></div></div>
+  <div class="float" id="views">
+   <button class="ib" data-view="iso" title="Vista prospettica (F)">3D</button>
+   <button class="ib" data-view="top">Alto</button>
+   <button class="ib" data-view="front">Fronte</button>
+   <button class="ib" data-view="right">Destra</button>
+  </div>
+  <div class="float" id="ctx"></div>
+  <div id="dims"></div>
+  <div id="arwLbl" hidden></div>
+  <input id="dimIn" hidden aria-label="Misura">
+  <div id="toast" hidden></div>
+  <div id="loading">Carico il motore geometrico…</div>
+ </main>
+ <footer id="hist"></footer>
+</div>
+<div id="help" hidden><div class="card">
+ <h2>Come si lavora in Forma3D 2</h2>
+ <p>Questa versione funziona come i CAD a cronologia: disegni uno schizzo, scegli le aree chiuse e le estrudi. Ogni passo resta in basso nella cronologia e si può riaprire: se cambi una misura dello schizzo, i corpi si aggiornano.</p>
+ <h3>1. Schizzo</h3>
+ <ul><li>Scegli <b>Linea</b> <kbd>L</kbd>, <b>Rettangolo</b> <kbd>R</kbd>, <b>Cerchio</b> <kbd>C</kbd>, <b>Arco</b> <kbd>A</kbd> o <b>Poligono</b> <kbd>P</kbd> e clicca sul piatto o su una faccia piana: il primo clic sceglie il piano.</li>
+ <li>Mentre disegni scrivi un numero per la misura (es. <kbd>40</kbd>, oppure <kbd>40x20</kbd> per il rettangolo) e premi <kbd>Invio</kbd>.</li>
+ <li>Le aree chiuse diventano <b>profili</b>, anche dove le linee si incrociano. Un cerchio dentro un altro fa un anello.</li>
+ <li>Le curve disegnate sullo stesso piano appartengono allo stesso schizzo.</li></ul>
+ <h3>2. Estrudi</h3>
+ <ul><li>Clicca un profilo (o una faccia piana di un corpo) e trascina la <b>freccia blu</b>, oppure premi <kbd>E</kbd> e scrivi la distanza.</li>
+ <li>Tirando fuori da una faccia il materiale si <b>aggiunge</b> al corpo, spingendo dentro si <b>toglie</b>; altrimenti nasce un <b>nuovo corpo</b>. Puoi scegliere a mano: Nuovo corpo, Unisci, Sottrai, Interseca.</li>
+ <li><kbd>Invio</kbd> o «Fatto» chiude l'estrusione.</li></ul>
+ <h3>3. Selezione</h3>
+ <ul><li>Clic = faccia, profilo o linea. <b>Doppio clic</b> su un corpo = tutto il corpo (poi lo sposti o lo ruoti col gizmo, <kbd>G</kbd> cambia modalità).</li>
+ <li><kbd>Maiusc</kbd>+clic aggiunge alla selezione. Il pannello a destra mostra solo gli strumenti utili per ciò che hai scelto.</li>
+ <li>Con uno schizzo scelto puoi trascinare punti e linee: rettangoli restano rettangoli, le misure bloccate (riquadro arancione) restano fisse. Clicca una quota per cambiarla.</li></ul>
+ <h3>4. Cronologia ed elementi</h3>
+ <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare la distanza o eliminarlo. I passi dopo si ricalcolano.</li>
+ <li><b>Elementi</b> elenca corpi e schizzi con l'occhio per nasconderli.</li></ul>
+ <h3>Vista</h3>
+ <p>Trascina con il tasto sinistro nel vuoto per ruotare, tasto destro o centrale per spostare, rotella per lo zoom. <kbd>F</kbd> inquadra tutto.</p>
+ <h3>Tasti</h3>
+ <p><kbd>Esc</kbd> termina / deseleziona · <kbd>Canc</kbd> elimina · <kbd>Ctrl+Z</kbd> annulla · <kbd>Ctrl+Y</kbd> ripeti · <kbd>Ctrl+S</kbd> salva</p>
+ <div class="row" style="margin-top:14px"><button class="btn pri" data-close>Ho capito</button></div>
+</div></div>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+ "manifold-3d":"https://cdn.jsdelivr.net/npm/manifold-3d@3.5.5/manifold.js"
+}}
+</script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

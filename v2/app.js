@@ -1,0 +1,1350 @@
+/* file generato da tools/build-v2.py: modificare v2/src/*.js */
+/* Forma3D 2 – modellazione a cronologia: schizzi → profili → estrusioni, tutto ricalcolato con Manifold.
+   File unito da tools/build-v2.py (v2/src/*.js in ordine) in v2/app.js e forma3d2-standalone.html. */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+window.__f3ok = true;
+
+/* ============ utilità ============ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r6 = v => Math.round(v * 1e6) / 1e6;
+const fmt = v => (Math.round(v * 100) / 100).toLocaleString('it-IT', { maximumFractionDigits: 2 });
+const num = s => { const v = parseFloat(String(s ?? '').trim().replace(',', '.')); return isFinite(v) ? v : NaN; };
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const A3 = a => new THREE.Vector3(a[0], a[1], a[2]);
+const nid = p => p + Math.random().toString(36).slice(2, 8);
+const TAU = Math.PI * 2, D2R = Math.PI / 180;
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let toastT;
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
+
+/* ============ Manifold ============ */
+let MF = null;
+/* la pagina pubblicata incorpora il WASM (window.__F3WASM, base64): su claude.ai il fetch dalla CDN è vietato */
+const mfOpts = () => { const b = window.__F3WASM; if (!b) return undefined; const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return { wasmBinary: u }; };
+/* ogni oggetto WASM creato passa da own(): gcManifold() libera quelli che nessuno stato in cache usa più */
+const LIVE = new Set();
+const own = m => { LIVE.add(m); return m; };
+
+/* ============ documento ============
+   DOC.feats = cronologia dei passi (sketch, extrude, move, bool, del); DOC.props = nome/colore dei corpi; DOC.hid = elementi nascosti */
+const COLORS = ['#c5cbd3', '#f97316', '#3b82f6', '#22c55e', '#eab308', '#a855f7', '#ef4444', '#3a3f47'];
+const blankDoc = () => ({ v: 2, name: 'Progetto senza nome', feats: [], props: {}, hid: {} });
+let DOC = blankDoc();
+const UNDO = [], REDO = [];
+const snapDoc = () => JSON.stringify(DOC);
+function pushUndo() { UNDO.push(snapDoc()); if (UNDO.length > 120) UNDO.shift(); REDO.length = 0; }
+function commit(fn) { pushUndo(); fn(); changed(); }
+const feat = id => DOC.feats.find(f => f.id === id);
+const LABEL = { sketch: 'Schizzo', extrude: 'Estrusione', move: 'Spostamento', bool: 'Booleana', del: 'Eliminazione' };
+function nextName(type) { const base = LABEL[type] || type; let n = DOC.feats.filter(f => f.type === type).length + 1; while (DOC.feats.some(f => f.name === base + ' ' + n)) n++; return base + ' ' + n; }
+function bodyProps(id) { return DOC.props[id] || { name: 'Corpo', color: COLORS[0] }; }
+function newBodyProps(id) {
+  let n = Object.keys(DOC.props).length + 1; const names = new Set(Object.values(DOC.props).map(p => p.name));
+  while (names.has('Corpo ' + n)) n++;
+  DOC.props[id] = { name: 'Corpo ' + n, color: COLORS[0] };
+}
+
+/* ============ schizzo: curve, aree chiuse automatiche, vincoli ============
+   Schizzo = { id, type:'sketch', name, plane:{o,u,v,n}, attach?:{body,n,pt}, pts:{pid:[x,y]}, curves:[…], cons:[…] }
+   curve: {id,t:'line',a,b} | {id,t:'circle',o,r} | {id,t:'arc',a,b,k} (k = bulge = tan(angolo/4), positivo = antiorario da a a b)
+   vincoli: {t:'h'|'v', c} (linea orizzontale/verticale), {t:'len', c, v}, {t:'rad', c, v} */
+const circN = r => Math.max(40, Math.min(128, Math.ceil(TAU * Math.abs(r) / 0.8)));
+function arcInfo(a, b, k) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+  if (Math.abs(k) < 1e-9 || d < 1e-12) return null;
+  const th = 4 * Math.atan(k), h = (d / 2) / Math.tan(th / 2);
+  const c = [(a[0] + b[0]) / 2 - dy / d * h, (a[1] + b[1]) / 2 + dx / d * h];
+  return { c, r: Math.hypot(a[0] - c[0], a[1] - c[1]), th, a0: Math.atan2(a[1] - c[1], a[0] - c[0]) };
+}
+/* bulge dell'arco da a a b che passa per p */
+function bulge3(a, b, p) {
+  const [ax, ay] = a, [bx, by] = b, [px, py] = p;
+  const D = 2 * (ax * (by - py) + bx * (py - ay) + px * (ay - by));
+  if (Math.abs(D) < 1e-9) return 0;
+  const A2 = ax * ax + ay * ay, B2 = bx * bx + by * by, P2 = px * px + py * py;
+  const ux = (A2 * (by - py) + B2 * (py - ay) + P2 * (ay - by)) / D, uy = (A2 * (px - bx) + B2 * (ax - px) + P2 * (bx - ax)) / D;
+  const m = x => ((x % TAU) + TAU) % TAU;
+  const A = Math.atan2(ay - uy, ax - ux), B = Math.atan2(by - uy, bx - ux), P = Math.atan2(py - uy, px - ux);
+  const ccw = m(B - A), th = m(P - A) < ccw ? ccw : ccw - TAU;
+  return Math.tan(th / 4);
+}
+function arcSetR(sk, c, r) {
+  const a = sk.pts[c.a], b = sk.pts[c.b], d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(r > d / 2 + 1e-9)) r = d / 2 + 1e-6;
+  const g = arcInfo(a, b, c.k); let th = 2 * Math.asin(Math.min(1, d / (2 * r)));
+  if (g && Math.abs(g.th) > Math.PI) th = TAU - th;
+  c.k = Math.tan(th / 4) * (c.k < 0 ? -1 : 1);
+}
+function curvePoly(sk, c) {
+  const P = id => sk.pts[id];
+  if (c.t === 'line') return P(c.a) && P(c.b) ? [P(c.a), P(c.b)] : null;
+  if (c.t === 'circle') {
+    const o = P(c.o); if (!o || !(c.r > 0)) return null; const n = circN(c.r), out = [];
+    for (let i = 0; i < n; i++) { const t = i / n * TAU; out.push([o[0] + c.r * Math.cos(t), o[1] + c.r * Math.sin(t)]); }
+    out.push(out[0]); return out;
+  }
+  if (c.t === 'arc') {
+    const a = P(c.a), b = P(c.b); if (!a || !b) return null; const g = arcInfo(a, b, c.k); if (!g) return [a, b];
+    const n = Math.max(2, Math.ceil(Math.abs(g.th) / TAU * circN(g.r))), out = [a];
+    for (let i = 1; i < n; i++) { const t = g.a0 + g.th * i / n; out.push([g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]); }
+    out.push(b); return out;
+  }
+  return null;
+}
+const polyArea = P => { let s = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; s += a[0] * b[1] - a[1] * b[0]; } return s / 2; };
+function pip(P, p) {
+  let c = false; const [x, y] = p;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; }
+  return c;
+}
+const bbOf = P => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of P) { if (p[0] < b[0]) b[0] = p[0]; if (p[1] < b[1]) b[1] = p[1]; if (p[0] > b[2]) b[2] = p[0]; if (p[1] > b[3]) b[3] = p[1]; } return b; };
+const inBB = (b, p, e = 0) => p[0] >= b[0] - e && p[0] <= b[2] + e && p[1] >= b[1] - e && p[1] <= b[3] + e;
+const inRegion = (r, p) => inBB(r.bb, p) && pip(r.outer, p) && !r.holes.some(h => pip(h, p));
+function interiorPt(outer, holes, bb) {
+  const all = [outer, ...holes]; let best = null;
+  for (const f of [0.5, 0.31, 0.69, 0.17, 0.83, 0.43, 0.57, 0.08, 0.92]) {
+    const y = bb[1] + (bb[3] - bb[1]) * f, xs = [];
+    for (const P of all) for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])); }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) { const w = xs[i + 1] - xs[i]; if (!best || w > best.w) best = { w, p: [(xs[i] + xs[i + 1]) / 2, y] }; }
+  }
+  return best ? best.p : outer[0];
+}
+
+/* Aree chiuse: le curve vengono spezzate dove si incrociano e si cercano le facce del grafo piano
+   (linee che si incrociano formano più aree, un contorno dentro un altro diventa un foro dell'area esterna). */
+const RC = new Map();
+function evalSketch(sk) {
+  const key = JSON.stringify([sk.pts, sk.curves]);
+  let ev = RC.get(key); if (ev) return ev;
+  ev = computeRegions(sk);
+  if (RC.size > 400) RC.delete(RC.keys().next().value);
+  RC.set(key, ev); return ev;
+}
+function computeRegions(sk) {
+  const segs = [], polys = [];
+  for (const c of sk.curves) {
+    const p = curvePoly(sk, c); if (!p) continue; polys.push({ id: c.id, p });
+    for (let i = 0; i + 1 < p.length; i++) { const a = p[i], b = p[i + 1]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-7) segs.push([a[0], a[1], b[0], b[1]]); }
+  }
+  const n = segs.length, T = segs.map(() => [0, 1]), E = 1e-6;
+  const bb = segs.map(s => [Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3])]);
+  const order = [...segs.keys()].sort((i, j) => bb[i][0] - bb[j][0]);
+  for (let ii = 0; ii < n; ii++) {
+    const i = order[ii], A = bb[i];
+    for (let jj = ii + 1; jj < n; jj++) {
+      const j = order[jj], B = bb[j]; if (B[0] > A[2] + E) break;
+      if (A[1] > B[3] + E || B[1] > A[3] + E) continue;
+      const s = segs[i], t = segs[j];
+      const px = s[0], py = s[1], rx = s[2] - px, ry = s[3] - py, qx = t[0], qy = t[1], sx = t[2] - qx, sy = t[3] - qy;
+      const den = rx * sy - ry * sx, lr = Math.hypot(rx, ry), ls = Math.hypot(sx, sy), wx = qx - px, wy = qy - py;
+      if (Math.abs(den) < 1e-10 * lr * ls) {
+        if (Math.abs(wx * ry - wy * rx) / lr > E) continue;
+        for (const [x, y] of [[t[0], t[1]], [t[2], t[3]]]) { const u = ((x - px) * rx + (y - py) * ry) / (lr * lr); if (u > 0 && u < 1) T[i].push(u); }
+        for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) { const u = ((x - qx) * sx + (y - qy) * sy) / (ls * ls); if (u > 0 && u < 1) T[j].push(u); }
+        continue;
+      }
+      const ta = (wx * sy - wy * sx) / den, tb = (wx * ry - wy * rx) / den, ea = E / lr, eb = E / ls;
+      if (ta < -ea || ta > 1 + ea || tb < -eb || tb > 1 + eb) continue;
+      T[i].push(Math.min(1, Math.max(0, ta))); T[j].push(Math.min(1, Math.max(0, tb)));
+    }
+  }
+  const V = [], grid = new Map(), TOL = 1e-5;
+  const vid = (x, y) => {
+    const gx = Math.floor(x / TOL), gy = Math.floor(y / TOL);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = grid.get((gx + a) + ',' + (gy + b)); if (l) for (const k of l) if (Math.abs(V[k][0] - x) <= TOL && Math.abs(V[k][1] - y) <= TOL) return k; }
+    const k = V.length; V.push([x, y]); const key = gx + ',' + gy; if (!grid.has(key)) grid.set(key, []); grid.get(key).push(k); return k;
+  };
+  const ES = new Set(), EL = [];
+  segs.forEach((s, i) => {
+    const ts = [...new Set(T[i])].sort((a, b) => a - b); let prev = null;
+    for (const t of ts) {
+      const k = vid(s[0] + (s[2] - s[0]) * t, s[1] + (s[3] - s[1]) * t);
+      if (prev !== null && prev !== k) { const key = prev < k ? prev + '_' + k : k + '_' + prev; if (!ES.has(key)) { ES.add(key); EL.push([prev, k]); } }
+      prev = k;
+    }
+  });
+  /* via i tratti che non chiudono nulla */
+  const adj = V.map(() => []); EL.forEach(([a, b], e) => { adj[a].push(e); adj[b].push(e); });
+  const dead = new Uint8Array(EL.length), deg = adj.map(l => l.length), stack = [];
+  deg.forEach((d, v) => { if (d === 1) stack.push(v); });
+  while (stack.length) {
+    const v = stack.pop(); if (deg[v] !== 1) continue; const e = adj[v].find(e => !dead[e]); if (e === undefined) continue;
+    dead[e] = 1; deg[v]--; const [a, b] = EL[e], o = a === v ? b : a; if (--deg[o] === 1) stack.push(o);
+  }
+  /* semispigoli e facce */
+  const HE = [], out = V.map(() => []);
+  EL.forEach(([a, b], e) => { if (dead[e]) return; const h = HE.length; HE.push([a, b], [b, a]); out[a].push(h); out[b].push(h + 1); });
+  const ang = HE.map(([a, b]) => Math.atan2(V[b][1] - V[a][1], V[b][0] - V[a][0]));
+  out.forEach(l => l.sort((x, y) => ang[x] - ang[y]));
+  const pos = new Int32Array(HE.length); out.forEach(l => l.forEach((h, i) => pos[h] = i));
+  const next = h => { const v = HE[h][1], l = out[v]; return l[(pos[h ^ 1] - 1 + l.length) % l.length]; };
+  const par = V.map((_, i) => i), find = x => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+  for (const [a, b] of HE) par[find(a)] = find(b);
+  const seen = new Uint8Array(HE.length), faces = [], outers = [];
+  for (let h0 = 0; h0 < HE.length; h0++) {
+    if (seen[h0]) continue; const vs = []; let h = h0, guard = 0;
+    while (!seen[h] && guard++ < 1e6) { seen[h] = 1; vs.push(HE[h][0]); h = next(h); }
+    const poly = vs.map(k => V[k]), a = polyArea(poly), comp = find(vs[0]);
+    if (a > 1e-9) faces.push({ poly, a, comp, bb: bbOf(poly), holes: [] }); else if (a < -1e-9) outers.push({ poly, comp, p: poly[0] });
+  }
+  for (const o of outers) {
+    let best = null;
+    for (const f of faces) if (f.comp !== o.comp && (!best || f.a < best.a) && inBB(f.bb, o.p) && pip(f.poly, o.p)) best = f;
+    if (best) best.holes.push(o.poly);
+  }
+  const regions = faces.map(f => {
+    const area = f.a - f.holes.reduce((s, h) => s + Math.abs(polyArea(h)), 0);
+    return { outer: f.poly, holes: f.holes, area, bb: f.bb, pt: interiorPt(f.poly, f.holes, f.bb) };
+  }).filter(r => r.area > 1e-8);
+  return { polys, regions };
+}
+function findRegion(ev, p) { let best = null; for (const r of ev.regions) if (inRegion(r, p) && (!best || r.area < best.area)) best = r; return best; }
+
+/* Vincoli: proiezioni ripetute (i punti in `pinned` restano fermi). Le coincidenze sono punti condivisi. */
+function solve(sk, pinned = new Set()) {
+  const P = sk.pts, C = new Map(sk.curves.map(c => [c.id, c]));
+  sk.cons = sk.cons.filter(k => C.has(k.c));
+  for (const k of sk.cons) if (k.t === 'rad') { const c = C.get(k.c); if (c.t === 'circle') c.r = k.v; else if (c.t === 'arc') arcSetR(sk, c, k.v); }
+  for (let it = 0; it < 200; it++) {
+    let err = 0;
+    for (const k of sk.cons) {
+      if (k.t === 'rad') continue; const c = C.get(k.c); if (c.t !== 'line') continue;
+      const a = P[c.a], b = P[c.b]; if (!a || !b) continue;
+      const wa = pinned.has(c.a) ? 0 : 1, wb = pinned.has(c.b) ? 0 : 1, w = wa + wb; if (!w) continue;
+      if (k.t === 'h' || k.t === 'v') { const i = k.t === 'h' ? 1 : 0, d = b[i] - a[i]; err = Math.max(err, Math.abs(d)); a[i] += d * wa / w; b[i] -= d * wb / w; }
+      else if (k.t === 'len') {
+        let dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1e-9) { dx = 1; dy = 0; L = 1e-9; }
+        const e = L - k.v; err = Math.max(err, Math.abs(e)); const ux = dx / L, uy = dy / L;
+        a[0] += ux * e * wa / w; a[1] += uy * e * wa / w; b[0] -= ux * e * wb / w; b[1] -= uy * e * wb / w;
+      }
+    }
+    if (err < 1e-8) break;
+  }
+  for (const id in P) P[id] = [r6(P[id][0]), r6(P[id][1])];
+}
+/* misura attuale di una curva (lunghezza, raggio) */
+function curveMeasure(sk, c) {
+  if (c.t === 'line') { const a = sk.pts[c.a], b = sk.pts[c.b]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  if (c.t === 'circle') return c.r;
+  if (c.t === 'arc') { const g = arcInfo(sk.pts[c.a], sk.pts[c.b], c.k); return g ? g.r : 0; }
+  return 0;
+}
+function skRemoveCurves(sk, ids) {
+  const del = new Set(ids); sk.curves = sk.curves.filter(c => !del.has(c.id)); sk.cons = sk.cons.filter(k => !del.has(k.c));
+  const used = new Set(); for (const c of sk.curves) for (const k of ['a', 'b', 'o']) if (c[k]) used.add(c[k]);
+  for (const p in sk.pts) if (!used.has(p)) delete sk.pts[p];
+}
+const curvesOfPoint = (sk, pid) => sk.curves.filter(c => c.a === pid || c.b === pid || c.o === pid);
+
+/* ============ piani ============ */
+const planeMat = P => new THREE.Matrix4().makeBasis(A3(P.u), A3(P.v), A3(P.n)).setPosition(A3(P.o));
+const toW = (P, x, y) => A3(P.o).addScaledVector(A3(P.u), x).addScaledVector(A3(P.v), y);
+const toL = (P, w) => { const d = w.clone().sub(A3(P.o)); return [d.dot(A3(P.u)), d.dot(A3(P.v))]; };
+/* sistema di riferimento stabile per un piano di normale n che passa per pt (u orizzontale dove si può) */
+function frameFor(n, pt) {
+  n = n.clone().normalize(); let u;
+  if (Math.abs(n.z) > 0.9) u = V3(1, 0, 0).addScaledVector(n, -n.x).normalize(); else u = V3(0, 0, 1).cross(n).normalize();
+  const v = n.clone().cross(u), o = n.clone().multiplyScalar(n.dot(pt));
+  return { o: o.toArray().map(r6), u: u.toArray().map(r6), v: v.toArray().map(r6), n: n.toArray().map(r6) };
+}
+const GROUND = { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
+const BASE_PLANES = { xy: GROUND, xz: { o: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0] }, yz: { o: [0, 0, 0], u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0] } };
+const samePlane = (A, B) => A3(A.n).dot(A3(B.n)) > 0.99999 && Math.abs(A3(A.n).dot(A3(A.o)) - A3(B.n).dot(A3(B.o))) < 1e-4;
+
+/* ============ mesh di un corpo: facce (triangoli vicini con normali simili), spigoli, normali ============ */
+const MI = new WeakMap();
+const FACE_ANGLE = Math.cos(20 * D2R);
+function meshInfo(man) {
+  let mi = MI.get(man); if (mi) return mi;
+  const mg = man.getMesh(), np = mg.numProp, VP = mg.vertProperties, TVin = mg.triVerts;
+  const nv = VP.length / np, nt = TVin.length / 3;
+  const pos = new Float64Array(nv * 3); for (let i = 0; i < nv; i++) { pos[i * 3] = VP[i * np]; pos[i * 3 + 1] = VP[i * np + 1]; pos[i * 3 + 2] = VP[i * np + 2]; }
+  const rep = new Int32Array(nv); for (let i = 0; i < nv; i++) rep[i] = i;
+  if (mg.mergeFromVert) for (let k = 0; k < mg.mergeFromVert.length; k++) rep[mg.mergeFromVert[k]] = mg.mergeToVert[k];
+  const tv = new Int32Array(nt * 3); for (let i = 0; i < nt * 3; i++) tv[i] = rep[TVin[i]];
+  const tn = new Float64Array(nt * 3), ta = new Float64Array(nt);
+  for (let t = 0; t < nt; t++) {
+    const a = tv[t * 3] * 3, b = tv[t * 3 + 1] * 3, c = tv[t * 3 + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    let x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; const l = Math.hypot(x, y, z); ta[t] = l / 2;
+    if (l > 0) { x /= l; y /= l; z /= l; } tn[t * 3] = x; tn[t * 3 + 1] = y; tn[t * 3 + 2] = z;
+  }
+  const par = new Int32Array(nt); for (let i = 0; i < nt; i++) par[i] = i;
+  const find = x => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+  const em = new Map();
+  for (let t = 0; t < nt; t++) for (let e = 0; e < 3; e++) {
+    const a = tv[t * 3 + e], b = tv[t * 3 + (e + 1) % 3], key = a < b ? a * nv + b : b * nv + a;
+    const l = em.get(key); if (l) l.push(t); else em.set(key, [t]);
+  }
+  const dot = (s, t) => tn[s * 3] * tn[t * 3] + tn[s * 3 + 1] * tn[t * 3 + 1] + tn[s * 3 + 2] * tn[t * 3 + 2];
+  for (const l of em.values()) if (l.length === 2 && (dot(l[0], l[1]) > FACE_ANGLE || ta[l[0]] < 1e-10 || ta[l[1]] < 1e-10)) par[find(l[0])] = find(l[1]);
+  const gid = new Map(), triG = new Int32Array(nt), groups = [];
+  for (let t = 0; t < nt; t++) {
+    const r = find(t); let g = gid.get(r);
+    if (g === undefined) { g = groups.length; gid.set(r, g); groups.push({ tris: [], n: [0, 0, 0], area: 0, c: [0, 0, 0] }); }
+    triG[t] = g; const G = groups[g]; G.tris.push(t); G.area += ta[t];
+    for (let k = 0; k < 3; k++) { G.n[k] += tn[t * 3 + k] * ta[t]; G.c[k] += (pos[tv[t * 3] * 3 + k] + pos[tv[t * 3 + 1] * 3 + k] + pos[tv[t * 3 + 2] * 3 + k]) / 3 * ta[t]; }
+  }
+  for (const G of groups) {
+    const l = Math.hypot(...G.n) || 1; G.n = G.n.map(v => v / l); G.c = G.c.map(v => v / (G.area || 1));
+    G.planar = G.tris.every(t => ta[t] < 1e-9 || tn[t * 3] * G.n[0] + tn[t * 3 + 1] * G.n[1] + tn[t * 3 + 2] * G.n[2] > 0.99999);
+    G.d = G.n[0] * G.c[0] + G.n[1] * G.c[1] + G.n[2] * G.c[2];
+  }
+  /* spigoli disegnati: confini tra facce diverse */
+  const edges = [];
+  for (const [key, l] of em) if (l.length !== 2 || triG[l[0]] !== triG[l[1]]) { const a = Math.floor(key / nv), b = key % nv; edges.push(pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]); }
+  /* geometria da disegnare: facce piane con normale piatta, facce curve lisce */
+  const vn = new Map();
+  for (let t = 0; t < nt; t++) { const G = groups[triG[t]]; if (G.planar) continue; for (let k = 0; k < 3; k++) { const key = tv[t * 3 + k] * groups.length + triG[t]; let s = vn.get(key); if (!s) vn.set(key, s = [0, 0, 0]); s[0] += tn[t * 3] * ta[t]; s[1] += tn[t * 3 + 1] * ta[t]; s[2] += tn[t * 3 + 2] * ta[t]; } }
+  const P = new Float32Array(nt * 9), N = new Float32Array(nt * 9);
+  for (let t = 0; t < nt; t++) {
+    const G = groups[triG[t]];
+    for (let k = 0; k < 3; k++) {
+      const v = tv[t * 3 + k]; P.set([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], t * 9 + k * 3);
+      let n = G.n; if (!G.planar) { const s = vn.get(v * groups.length + triG[t]); const l = Math.hypot(...s) || 1; n = [s[0] / l, s[1] / l, s[2] / l]; }
+      N.set(n, t * 9 + k * 3);
+    }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  geo.computeBoundingSphere(); geo.computeBoundingBox();
+  mi = { pos, tv, tn, ta, nt, triG, groups, edges, geo };
+  MI.set(man, mi); return mi;
+}
+/* faccia piana con normale n più vicina al punto pt (0 se pt ci cade dentro) */
+function findFace(mi, n, pt) {
+  const N = A3(n), p = A3(pt); let best = -1, bs = Infinity;
+  const a = V3(), b = V3(), c = V3(), q = V3(), tri = new THREE.Triangle();
+  mi.groups.forEach((G, g) => {
+    if (!G.planar || A3(G.n).dot(N) < 0.999) return;
+    const pd = Math.abs(A3(G.n).dot(p) - G.d); q.copy(p).addScaledVector(A3(G.n), G.d - A3(G.n).dot(p));
+    let lat = Infinity;
+    for (const t of G.tris) {
+      a.fromArray(mi.pos, mi.tv[t * 3] * 3); b.fromArray(mi.pos, mi.tv[t * 3 + 1] * 3); c.fromArray(mi.pos, mi.tv[t * 3 + 2] * 3);
+      tri.set(a, b, c); const cp = tri.closestPointToPoint(q, V3()); lat = Math.min(lat, cp.distanceTo(q)); if (lat < 1e-6) break;
+    }
+    const s = pd + lat * 10; if (s < bs) { bs = s; best = g; }
+  });
+  return best;
+}
+/* contorni della faccia g nel piano P (coordinate 2D) */
+function faceLoops(mi, g, P) {
+  const G = mi.groups[g], dir = new Map(), set = new Set();
+  for (const t of G.tris) for (let e = 0; e < 3; e++) set.add(mi.tv[t * 3 + e] + '>' + mi.tv[t * 3 + (e + 1) % 3]);
+  for (const t of G.tris) for (let e = 0; e < 3; e++) {
+    const a = mi.tv[t * 3 + e], b = mi.tv[t * 3 + (e + 1) % 3];
+    if (!set.has(b + '>' + a)) { if (!dir.has(a)) dir.set(a, []); dir.get(a).push(b); }
+  }
+  const loops = [];
+  for (const start of [...dir.keys()]) {
+    while (dir.get(start)?.length) {
+      const loop = []; let v = start, guard = 0;
+      while (guard++ < 1e6) { const l = dir.get(v); if (!l?.length) break; const w = l.pop(); loop.push(v); v = w; if (v === start) break; }
+      if (loop.length > 2) loops.push(loop.map(k => toL(P, V3(mi.pos[k * 3], mi.pos[k * 3 + 1], mi.pos[k * 3 + 2]))));
+    }
+  }
+  return loops;
+}
+const faceCentroid = (mi, g) => A3(mi.groups[g].c);
+
+/* ============ cronologia: ricalcolo ============ */
+const MOD = { cache: [], st: null, errs: {} };
+const emptySt = () => ({ bodies: new Map(), sk: new Map() });
+const cloneSt = s => ({ bodies: new Map(s.bodies), sk: new Map(s.sk) });
+function stateBefore(f) {
+  const i = DOC.feats.indexOf(f); if (i <= 0) return emptySt();
+  if (!MOD.cache[i - 1] || MOD.cache.length < i) rebuild();
+  return MOD.cache[i - 1]?.st || emptySt();
+}
+function rebuild() {
+  if (!MF) return;
+  const F = DOC.feats; let i = 0;
+  while (i < F.length && MOD.cache[i] && MOD.cache[i].id === F[i].id && MOD.cache[i].key === JSON.stringify(F[i])) i++;
+  MOD.cache.length = i;
+  const st = i ? cloneSt(MOD.cache[i - 1].st) : emptySt();
+  for (; i < F.length; i++) {
+    const f = F[i], key = JSON.stringify(f);
+    try { applyFeat(st, f); delete MOD.errs[f.id]; } catch (e) { MOD.errs[f.id] = e.message || String(e); }
+    MOD.cache.push({ id: f.id, key, st: cloneSt(st) });
+  }
+  MOD.st = st; gcManifold();
+}
+function gcManifold() {
+  const keep = new Set(); for (const c of MOD.cache) for (const m of c.st.bodies.values()) keep.add(m);
+  for (const m of LIVE) if (!keep.has(m)) { try { m.delete(); } catch {} LIVE.delete(m); }
+}
+/* piano dello schizzo: se è attaccato a una faccia segue la faccia quando questa si sposta lungo la normale */
+function sketchPlane(st, f) {
+  const P = f.plane, A = f.attach; if (!A) return P;
+  const man = st.bodies.get(A.body); if (!man) return P;
+  const mi = meshInfo(man), g = findFace(mi, A.n, A.pt); if (g < 0) return P;
+  const n = A3(P.n), G = mi.groups[g]; if (A3(G.n).dot(n) < 0.999) return P;
+  const delta = G.d - n.dot(A3(P.o)); if (Math.abs(delta) < 1e-7) return P;
+  return { ...P, o: A3(P.o).addScaledVector(n, delta).toArray().map(r6) };
+}
+function applyFeat(st, f) {
+  if (f.type === 'sketch') { st.sk.set(f.id, { P: sketchPlane(st, f) }); return; }
+  if (f.type === 'extrude') {
+    const tool = extrudeTool(st, f); if (!tool) throw new Error(f.src.k === 'face' ? 'Faccia non trovata' : 'Profilo non trovato');
+    if (Math.abs(f.d) < 1e-6) return;
+    applyOp(st, f, tool); return;
+  }
+  if (f.type === 'move') { const M = new THREE.Matrix4().fromArray(f.m); for (const id of f.bodies) { const m = st.bodies.get(id); if (m) st.bodies.set(id, own(m.transform(M.elements))); } return; }
+  if (f.type === 'del') { for (const id of f.bodies) st.bodies.delete(id); return; }
+  if (f.type === 'bool') {
+    const T = st.bodies.get(f.target); if (!T) throw new Error('Corpo principale non trovato');
+    const tools = f.tools.map(id => st.bodies.get(id)).filter(Boolean); if (!tools.length) throw new Error('Corpi non trovati');
+    let m = T;
+    if (f.kind === 'union') m = own(MF.Manifold.union([T, ...tools]));
+    else if (f.kind === 'sub') m = own(MF.Manifold.difference([T, ...tools]));
+    else m = own(MF.Manifold.intersection([T, ...tools]));
+    st.bodies.set(f.target, m);
+    if (!f.keep) for (const id of f.tools) st.bodies.delete(id);
+    if (m.isEmpty()) st.bodies.delete(f.target);
+  }
+}
+function applyOp(st, f, tool) {
+  const op = f.op;
+  if (op === 'new') { st.bodies.set(f.id, tool); return; }
+  const tg = (f.targets || []).filter(id => st.bodies.has(id));
+  if (!tg.length) { if (op === 'join') st.bodies.set(f.id, tool); return; }
+  if (op === 'join') {
+    const m = own(MF.Manifold.union([tool, ...tg.map(id => st.bodies.get(id))]));
+    st.bodies.set(tg[0], m); for (const id of tg.slice(1)) st.bodies.delete(id); return;
+  }
+  for (const id of tg) {
+    const m = own(op === 'cut' ? st.bodies.get(id).subtract(tool) : st.bodies.get(id).intersect(tool));
+    if (m.isEmpty()) st.bodies.delete(id); else st.bodies.set(id, m);
+  }
+}
+/* prisma di altezza d (con segno) dal piano P */
+function prism(cs, P, d) {
+  const m = own(MF.Manifold.extrude(cs, Math.abs(d)));
+  const M = planeMat(P).multiply(new THREE.Matrix4().makeTranslation(0, 0, Math.min(0, d)));
+  return own(m.transform(M.elements));
+}
+/* sorgente dell'estrusione: aree dello schizzo (punti interni salvati) o faccia piana di un corpo */
+function extrudeSource(st, f) {
+  if (f.src.k === 'prof') {
+    const sk = feat(f.src.sk), s = st.sk.get(f.src.sk); if (!sk || !s) return null;
+    const ev = evalSketch(sk), regs = [];
+    for (const p of f.src.pts) { const r = findRegion(ev, p); if (r && !regs.includes(r)) regs.push(r); }
+    if (!regs.length) return null;
+    return { P: s.P, polys: regs.map(r => [r.outer, ...r.holes]), base: toW(s.P, ...regs[0].pt) };
+  }
+  const man = st.bodies.get(f.src.body); if (!man) return null;
+  const mi = meshInfo(man), g = findFace(mi, f.src.n, f.src.pt); if (g < 0) return null;
+  const G = mi.groups[g], P = frameFor(A3(G.n), A3(G.c));
+  const loops = faceLoops(mi, g, P); if (!loops.length) return null;
+  return { P, polys: [loops], base: A3(G.c), face: g };
+}
+function extrudeTool(st, f) {
+  const s = extrudeSource(st, f); if (!s) return null;
+  const list = s.polys.map(p => own(new MF.CrossSection(p, 'EvenOdd')));
+  const cs = list.length === 1 ? list[0] : own(MF.CrossSection.union(list));
+  if (cs.isEmpty() || Math.abs(f.d) < 1e-6) return Math.abs(f.d) < 1e-6 ? own(MF.Manifold.cube([0, 0, 0])) : null;
+  return prism(cs, s.P, f.d);
+}
+/* punto p dentro il corpo? (intersezione con un cubetto) */
+function inside(man, p, e = 0.01) {
+  const bb = man.boundingBox(); if (p.x < bb.min[0] || p.y < bb.min[1] || p.z < bb.min[2] || p.x > bb.max[0] || p.y > bb.max[1] || p.z > bb.max[2]) return false;
+  const c = own(MF.Manifold.cube([e, e, e], true).translate([p.x, p.y, p.z])); const i = own(man.intersect(c));
+  return i.volume() > e * e * e * 0.5;
+}
+const bbHit = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); for (let k = 0; k < 3; k++) if (A.min[k] > B.max[k] + 1e-6 || B.min[k] > A.max[k] + 1e-6) return false; return true; };
+/* come in Shapr3D: tirando fuori da una faccia si aggiunge al corpo, spingendo dentro si toglie, altrimenti nuovo corpo.
+   Con f.opUser l'operazione resta quella scelta e si aggiornano solo i corpi coinvolti. */
+function resolveOp(f) {
+  const st = stateBefore(f);
+  if (f.src.k === 'face') {
+    if (!f.opUser) f.op = f.d >= 0 ? 'join' : 'cut';
+    f.targets = f.op === 'new' ? [] : [f.src.body]; return;
+  }
+  const s = extrudeSource(st, f); if (!s) return;
+  const n = A3(s.P.n), sg = f.d >= 0 ? 1 : -1, p = s.base;
+  const vis = [...st.bodies].filter(([id]) => !DOC.hid[id]);
+  const front = vis.filter(([, m]) => inside(m, p.clone().addScaledVector(n, sg * 0.03))).map(([id]) => id);
+  const back = vis.filter(([, m]) => inside(m, p.clone().addScaledVector(n, -sg * 0.03))).map(([id]) => id);
+  if (!f.opUser) f.op = front.length ? 'cut' : back.length ? 'join' : 'new';
+  if (f.op === 'new') { f.targets = []; return; }
+  const tool = extrudeTool(st, f);
+  const hits = tool && Math.abs(f.d) > 1e-6 ? vis.filter(([, m]) => bbHit(m, tool) && own(m.intersect(tool)).volume() > 1e-6).map(([id]) => id) : [];
+  if (f.op === 'join') f.targets = back.length ? [back[0], ...hits.filter(id => id !== back[0])].slice(0, 1) : hits.slice(0, 1);
+  else f.targets = hits.length ? hits : front;
+}
+
+/* ============ scena ============ */
+const vp = $('#vp');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x15171b);
+vp.prepend(renderer.domElement);
+const canvas = renderer.domElement;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 20000);
+camera.up.set(0, 0, 1); camera.position.set(120, -170, 120);
+const orbit = new OrbitControls(camera, canvas);
+orbit.target.set(0, 0, 0); orbit.enableDamping = true; orbit.dampingFactor = 0.14; orbit.screenSpacePanning = true;
+orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+let dirty = true; const invalidate = () => { dirty = true; };
+orbit.addEventListener('change', invalidate);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x50555e, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(80, -120, 200); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.45); fill.position.set(-120, 100, -40); scene.add(fill);
+
+const BED = store.get('f3v2bed', { x: 220, y: 220 });
+const bedGroup = new THREE.Group(); scene.add(bedGroup);
+{
+  const { x, y } = BED, a = [], b = [];
+  for (let i = -x / 2; i <= x / 2 + 1e-6; i += 10) (Math.abs(i % 50) < 1e-6 ? b : a).push(i, -y / 2, 0, i, y / 2, 0);
+  for (let j = -y / 2; j <= y / 2 + 1e-6; j += 10) (Math.abs(j % 50) < 1e-6 ? b : a).push(-x / 2, j, 0, x / 2, j, 0);
+  const mk = (arr, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x8b95a3, transparent: true, opacity: op, depthWrite: false })); };
+  bedGroup.add(mk(a, 0.13), mk(b, 0.3));
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(x, y), new THREE.MeshBasicMaterial({ color: 0x2a2f37, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+  plate.position.z = -0.02; plate.renderOrder = -1; bedGroup.add(plate);
+  const ax = (c, to) => { const g = new THREE.BufferGeometry().setFromPoints([V3(0, 0, 0.02), to]); return new THREE.Line(g, new THREE.LineBasicMaterial({ color: c })); };
+  bedGroup.add(ax(0xef4444, V3(20, 0, 0.02)), ax(0x22c55e, V3(0, 20, 0.02)), ax(0x3b82f6, V3(0, 0, 20)));
+}
+const LM = (color, w, extra = {}) => new LineMaterial({ color, linewidth: w, ...extra });
+const MAT = {
+  edge: LM(0x101215, 1.3), edgeSel: LM(0x4f8cff, 2.2),
+  sk: LM(0x9ec2ff, 1.6), skSel: LM(0x4f8cff, 3), skHov: LM(0xd7e6ff, 2.4), skDraw: LM(0xffffff, 1.8, { depthTest: false }),
+  skDim: LM(0xf5b342, 1.2, { depthTest: false }),
+  face: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  faceHov: new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  reg: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+  regHov: new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+  regIdle: new THREE.MeshBasicMaterial({ color: 0x9ec2ff, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+  preview: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.25, depthWrite: false })
+};
+const lineMats = Object.values(MAT).filter(m => m.isLineMaterial);
+function segLines(arr, mat) { const g = new LineSegmentsGeometry(); g.setPositions(arr); const l = new LineSegments2(g, mat); l.computeLineDistances(); return l; }
+function clearGroup(g) { g.traverse(o => { if (o !== g && o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); }); g.clear(); }
+
+const bodyGroup = new THREE.Group(), skGroup = new THREE.Group(), hlGroup = new THREE.Group(), drawGroup = new THREE.Group();
+scene.add(bodyGroup, skGroup, hlGroup, drawGroup);
+const bodyMat = new Map();
+function matFor(color) {
+  let m = bodyMat.get(color);
+  if (!m) bodyMat.set(color, m = new THREE.MeshStandardMaterial({ color, metalness: 0.05, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  return m;
+}
+/* VIEW.bodies: id → { man, mesh, edges } (le mesh si rifanno solo se cambia il Manifold) */
+const VIEW = { bodies: new Map() };
+function syncBodies() {
+  const st = MOD.st || emptySt(), seen = new Set();
+  for (const [id, man] of st.bodies) {
+    seen.add(id); let v = VIEW.bodies.get(id);
+    if (!v || v.man !== man) {
+      if (v) { bodyGroup.remove(v.mesh, v.edges); v.edges.geometry.dispose(); v.mesh.geometry.dispose(); }
+      const mi = meshInfo(man);
+      const mesh = new THREE.Mesh(mi.geo, matFor(bodyProps(id).color)); mesh.userData = { body: id }; mesh.geometry.userData.keep = true;
+      const edges = segLines(mi.edges, MAT.edge); edges.userData = { body: id };
+      v = { man, mesh, edges, mi }; VIEW.bodies.set(id, v); bodyGroup.add(mesh, edges);
+    }
+    v.mesh.material = matFor(bodyProps(id).color);
+    const vis = !DOC.hid[id]; v.mesh.visible = v.edges.visible = vis;
+    v.mesh.matrix.identity(); v.edges.matrix.identity(); v.mesh.matrixAutoUpdate = v.edges.matrixAutoUpdate = false;
+    v.mesh.matrixWorldNeedsUpdate = v.edges.matrixWorldNeedsUpdate = true;
+  }
+  for (const [id, v] of VIEW.bodies) if (!seen.has(id)) { bodyGroup.remove(v.mesh, v.edges); v.edges.geometry.dispose(); v.mesh.geometry.dispose(); VIEW.bodies.delete(id); }
+}
+const visibleBodies = () => [...VIEW.bodies].filter(([id]) => !DOC.hid[id]);
+
+/* schizzi visibili: [{ f, P, ev }] */
+function visibleSketches() {
+  const st = MOD.st || emptySt(), out = [];
+  for (const [id, s] of st.sk) { const f = feat(id); if (!f || (DOC.hid[id] && S.cur !== id)) continue; out.push({ f, P: s.P, ev: evalSketch(f) }); }
+  return out;
+}
+const skPlaneOf = id => MOD.st?.sk.get(id)?.P || feat(id)?.plane;
+function polyLineArr(P, poly, off = 0.02, closed = false) {
+  const n = A3(P.n).multiplyScalar(off), out = [];
+  const W = p => toW(P, p[0], p[1]).add(n);
+  for (let i = 0; i + 1 < poly.length; i++) { const a = W(poly[i]), b = W(poly[i + 1]); out.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+  if (closed && poly.length > 2) { const a = W(poly[poly.length - 1]), b = W(poly[0]); out.push(a.x, a.y, a.z, b.x, b.y, b.z); }
+  return out;
+}
+function regionMesh(P, r, mat) {
+  const sh = new THREE.Shape(r.outer.map(p => new THREE.Vector2(p[0], p[1])));
+  for (const h of r.holes) sh.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(p[0], p[1]))));
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), mat);
+  m.matrixAutoUpdate = false; m.matrix.copy(planeMat(P)).multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.012)); m.renderOrder = 2; return m;
+}
+function syncSketches() {
+  clearGroup(skGroup);
+  for (const { f, P, ev } of visibleSketches()) {
+    const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
+    const hovC = S.hover?.k === 'crv' && S.hover.sk === f.id ? S.hover.c : null;
+    const groups = { n: [], s: [], h: [] };
+    for (const { id, p } of ev.polys) (selC.has(id) ? groups.s : id === hovC ? groups.h : groups.n).push(...polyLineArr(P, p));
+    if (groups.n.length) skGroup.add(segLines(groups.n, MAT.sk));
+    if (groups.h.length) skGroup.add(segLines(groups.h, MAT.skHov));
+    if (groups.s.length) skGroup.add(segLines(groups.s, MAT.skSel));
+    /* aree: leggera tinta per farle riconoscere, blu se scelte */
+    const sel = S.sel.filter(s => s.k === 'reg' && s.sk === f.id).map(s => findRegion(ev, s.pt));
+    const hov = S.hover?.k === 'reg' && S.hover.sk === f.id ? findRegion(ev, S.hover.pt) : null;
+    for (const r of ev.regions) skGroup.add(regionMesh(P, r, sel.includes(r) ? MAT.reg : r === hov ? MAT.regHov : MAT.regIdle));
+    /* punti: solo per lo schizzo su cui si lavora */
+    if (S.cur === f.id) {
+      const arr = []; for (const pid in f.pts) { const w = toW(P, ...f.pts[pid]).addScaledVector(A3(P.n), 0.03); arr.push(w.x, w.y, w.z); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      const selP = S.sel.filter(s => s.k === 'pt' && s.sk === f.id).map(s => s.p);
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f0ff, size: 7, sizeAttenuation: false, depthTest: false }));
+      pts.renderOrder = 5; skGroup.add(pts);
+      if (selP.length) { const a2 = selP.flatMap(p => f.pts[p] ? toW(P, ...f.pts[p]).toArray() : []); const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(a2, 3)); const sp = new THREE.Points(g2, new THREE.PointsMaterial({ color: 0x4f8cff, size: 11, sizeAttenuation: false, depthTest: false })); sp.renderOrder = 6; skGroup.add(sp); }
+    }
+  }
+}
+/* evidenziazioni: facce scelte / sotto il mouse, corpi scelti */
+function faceMesh(id, g, mat) {
+  const v = VIEW.bodies.get(id); if (!v) return null; const mi = v.mi, G = mi.groups[g]; if (!G) return null;
+  const arr = new Float32Array(G.tris.length * 9);
+  G.tris.forEach((t, i) => { for (let k = 0; k < 3; k++) { const p = mi.tv[t * 3 + k] * 3; arr[i * 9 + k * 3] = mi.pos[p]; arr[i * 9 + k * 3 + 1] = mi.pos[p + 1]; arr[i * 9 + k * 3 + 2] = mi.pos[p + 2]; } });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const m = new THREE.Mesh(geo, mat); m.renderOrder = 3; return m;
+}
+const faceGroupOf = it => { const v = VIEW.bodies.get(it.b); return v ? findFace(v.mi, it.n, it.pt) : -1; };
+function syncHighlight() {
+  clearGroup(hlGroup);
+  for (const it of S.sel) {
+    if (it.k === 'face') { const g = faceGroupOf(it); const m = g >= 0 && faceMesh(it.b, g, MAT.face); if (m) hlGroup.add(m); }
+    if (it.k === 'body') { const v = VIEW.bodies.get(it.b); if (v && !DOC.hid[it.b]) { const e = segLines(v.mi.edges, MAT.edgeSel); e.renderOrder = 4; hlGroup.add(e); const m = new THREE.Mesh(v.mi.geo, MAT.faceHov); m.renderOrder = 3; hlGroup.add(m); } }
+  }
+  const h = S.hover;
+  if (h?.k === 'face' && !S.sel.some(s => s.k === 'face' && s.b === h.b && faceGroupOf(s) === h.g)) { const m = faceMesh(h.b, h.g, MAT.faceHov); if (m) hlGroup.add(m); }
+  if (h?.k === 'body') { const v = VIEW.bodies.get(h.b); if (v) { const m = new THREE.Mesh(v.mi.geo, MAT.faceHov); m.renderOrder = 3; hlGroup.add(m); } }
+  invalidate();
+}
+function syncScene() { syncBodies(); syncSketches(); syncHighlight(); invalidate(); }
+
+/* ============ cosa c'è sotto il mouse ============ */
+const ray = new THREE.Raycaster();
+function setRay(e) { const r = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera); return ray; }
+/* mm per pixel alla distanza t dalla camera */
+const pxAt = t => 2 * t * Math.tan(camera.fov * D2R / 2) / canvas.clientHeight;
+function rayPlane(P) { const n = A3(P.n), dn = ray.ray.direction.dot(n); if (Math.abs(dn) < 1e-9) return null; const t = A3(P.o).sub(ray.ray.origin).dot(n) / dn; if (t < 0) return null; return { t, w: ray.ray.at(t, V3()) }; }
+function distSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; let t = l2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t); }
+function hitBody(e) {
+  setRay(e); const list = visibleBodies().map(([, v]) => v.mesh);
+  const h = ray.intersectObjects(list, false)[0]; if (!h) return null;
+  const id = h.object.userData.body, v = VIEW.bodies.get(id), g = v.mi.triG[h.faceIndex];
+  return { k: 'face', b: id, g, n: v.mi.groups[g].n.slice(), pt: h.point.toArray().map(r6), dist: h.distance, planar: v.mi.groups[g].planar };
+}
+/* opts.sketchOnly, opts.only (id schizzo) */
+function pickAt(e, opts = {}) {
+  const body = opts.sketchOnly ? null : hitBody(e); setRay(e);
+  let best = null;
+  for (const { f, P, ev } of visibleSketches()) {
+    if (opts.only && f.id !== opts.only) continue;
+    const hp = rayPlane(P); if (!hp) continue; if (body && hp.t > body.dist + 0.05) continue;
+    const q = toL(P, hp.w), tol = pxAt(hp.t);
+    let cand = null;
+    if (S.cur === f.id || opts.points) { for (const pid in f.pts) { const d = Math.hypot(f.pts[pid][0] - q[0], f.pts[pid][1] - q[1]); if (d < 8 * tol && (!cand || d < cand.d)) cand = { k: 'pt', sk: f.id, p: pid, d }; } }
+    if (!cand) for (const { id, p } of ev.polys) for (let i = 0; i + 1 < p.length; i++) { const d = distSeg(q, p[i], p[i + 1]); if (d < 6 * tol && (!cand || d < cand.d)) cand = { k: 'crv', sk: f.id, c: id, d }; }
+    if (!cand) { const r = findRegion(ev, q); if (r) cand = { k: 'reg', sk: f.id, pt: r.pt, q, area: r.area }; }
+    if (cand) { cand.t = hp.t; if (!best || cand.t < best.t - 1e-3 || (Math.abs(cand.t - best.t) < 1e-3 && (best.k === 'reg' && cand.k !== 'reg' || (cand.area ?? 0) < (best.area ?? Infinity)))) best = cand; }
+  }
+  return best || body;
+}
+const sameItem = (a, b) => a && b && a.k === b.k && (a.k === 'reg' ? a.sk === b.sk && findRegion(evalSketch(feat(a.sk)), a.pt) === findRegion(evalSketch(feat(b.sk)), b.pt)
+  : a.k === 'crv' ? a.sk === b.sk && a.c === b.c : a.k === 'pt' ? a.sk === b.sk && a.p === b.p : a.k === 'body' ? a.b === b.b
+  : a.k === 'face' ? a.b === b.b && (a.g ?? faceGroupOf(a)) === (b.g ?? faceGroupOf(b)) : false);
+
+function resize() { const w = vp.clientWidth, h = vp.clientHeight; renderer.setSize(w, h, false); for (const m of lineMats) m.resolution.set(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); invalidate(); }
+addEventListener('resize', resize);
+
+/* ============ stato dell'interfaccia ============
+   S.sel: elementi scelti {k:'reg',sk,pt} | {k:'face',b,n,pt} | {k:'body',b} | {k:'crv',sk,c} | {k:'pt',sk,p}
+   S.cur = schizzo su cui si lavora (mostra punti e quote), S.active = estrusione in modifica con la freccia,
+   S.feat = passo scelto nella cronologia, S.tool = select | line | rect | circle | arc | poly */
+const S = { sel: [], hover: null, tool: 'select', cur: null, active: null, feat: null, gmode: 'translate', base: null, sides: 6 };
+const TOOLS = { select: 'Seleziona', line: 'Linea', rect: 'Rettangolo', circle: 'Cerchio', arc: 'Arco', poly: 'Poligono' };
+const niceStep = x => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(x, 1e-4)))); for (const m of [1, 2, 5, 10]) if (m * p >= x) return m * p; return 10 * p; };
+
+function clearSel() { S.sel = []; S.feat = null; }
+function endActive() { S.active = null; }
+function select(items, add) {
+  endActive(); S.feat = null;
+  if (!add) S.sel = [];
+  for (const it of items) {
+    const fam = x => x.k === 'pt' || x.k === 'crv' ? 'sk' : x.k;
+    if (S.sel.length && (fam(S.sel[0]) !== fam(it) || (it.k === 'reg' && S.sel[0].sk !== it.sk))) S.sel = [];
+    const i = S.sel.findIndex(s => sameItem(s, it));
+    if (i >= 0) { if (add) S.sel.splice(i, 1); } else S.sel.push(it);
+  }
+  const s0 = S.sel[0]; if (s0 && s0.sk) S.cur = s0.sk; else if (!s0) S.cur = null;
+  refresh();
+}
+function refresh() { syncSketches(); syncHighlight(); updateGizmo(); renderPanel(); renderHistory(); renderItems(); renderDims(); invalidate(); }
+let saveT;
+function changed() {
+  rebuild();
+  S.sel = S.sel.filter(it => it.k === 'body' ? MOD.st.bodies.has(it.b) : it.k === 'face' ? MOD.st.bodies.has(it.b) && faceGroupOf(it) >= 0 : it.sk ? feat(it.sk) && (it.k !== 'crv' || feat(it.sk).curves.some(c => c.id === it.c)) && (it.k !== 'pt' || feat(it.sk).pts[it.p]) && (it.k !== 'reg' || findRegion(evalSketch(feat(it.sk)), it.pt)) : true);
+  if (S.cur && !feat(S.cur)) S.cur = null; if (S.active && !feat(S.active)) S.active = null; if (S.feat && !feat(S.feat)) S.feat = null;
+  syncBodies(); refresh();
+  clearTimeout(saveT); saveT = setTimeout(() => store.set('f3v2doc', DOC), 300);
+}
+/* ricalcolo leggero durante i trascinamenti */
+let liveReq = false, liveFn = null;
+function live(fn) { liveFn = fn; if (liveReq) return; liveReq = true; requestAnimationFrame(() => { liveReq = false; liveFn?.(); rebuild(); syncBodies(); syncSketches(); syncHighlight(); renderDims(); updateArrow(); renderPanelLive(); invalidate(); }); }
+
+/* ============ disegno ============ */
+const DR = { P: null, sk: null, attach: null, pts: [], cur: null };
+function matchSketch(P) {
+  for (const [id, s] of MOD.st?.sk || []) if (!DOC.hid[id] && samePlane(s.P, P)) return { P: s.P, sk: id, attach: feat(id)?.attach || null };
+  return { P, sk: null, attach: null };
+}
+function planeUnder(e) {
+  if (S.base) return matchSketch(BASE_PLANES[S.base]);
+  const sh = pickAt(e, { sketchOnly: true }), bh = hitBody(e);
+  if (sh && (!bh || sh.t <= bh.dist + 0.05)) return { P: skPlaneOf(sh.sk), sk: sh.sk, attach: feat(sh.sk).attach || null };
+  if (bh && bh.planar) {
+    const G = VIEW.bodies.get(bh.b).mi.groups[bh.g], P = frameFor(A3(G.n), A3(G.c)), m = matchSketch(P);
+    return m.sk ? m : { P, sk: null, attach: { body: bh.b, n: G.n.map(r6), pt: G.c.map(r6) } };
+  }
+  return matchSketch(GROUND);
+}
+function drawPoint(e) {
+  const pl = DR.P ? { P: DR.P, sk: DR.sk, attach: DR.attach } : planeUnder(e);
+  setRay(e); const hp = rayPlane(pl.P); if (!hp) return null;
+  let q = toL(pl.P, hp.w), pid = null, axis = null; const tol = pxAt(hp.t), f = pl.sk && feat(pl.sk);
+  let bd = 9 * tol;
+  if (f) for (const id in f.pts) { const p = f.pts[id], d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < bd) { bd = d; pid = id; } }
+  const first = DR.pts[0];
+  if (!pid && first && !first.pid && DR.pts.length > 2 && Math.hypot(first.q[0] - q[0], first.q[1] - q[1]) < 9 * tol) return { ...pl, q: first.q.slice(), close: true, tol, t: hp.t };
+  if (pid) q = f.pts[pid].slice();
+  else {
+    const st = niceStep(tol * 3); q = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
+    const last = DR.pts[DR.pts.length - 1];
+    if (last && (S.tool === 'line' || (S.tool === 'arc' && DR.pts.length === 1))) {
+      const dx = q[0] - last.q[0], dy = q[1] - last.q[1], a = Math.atan2(Math.abs(dy), Math.abs(dx));
+      if (Math.hypot(dx, dy) > 1e-6) { if (a < 4 * D2R) { q[1] = last.q[1]; axis = 'h'; } else if (a > 86 * D2R) { q[0] = last.q[0]; axis = 'v'; } }
+    }
+  }
+  return { ...pl, q, pid, axis, tol, t: hp.t };
+}
+function ensureSketch() {
+  let f = DR.sk && feat(DR.sk); if (f) return f;
+  f = { id: nid('s'), type: 'sketch', name: nextName('sketch'), plane: DR.P, attach: DR.attach || undefined, pts: {}, curves: [], cons: [] };
+  if (!f.attach) delete f.attach;
+  DOC.feats.push(f); DR.sk = f.id; S.cur = f.id; return f;
+}
+function addPt(f, d) { if (d.pid && f.pts[d.pid]) return d.pid; const id = nid('p'); f.pts[id] = [r6(d.q[0]), r6(d.q[1])]; d.pid = id; return id; }
+const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function endChain() { DR.pts = []; DR.P = null; DR.sk = null; DR.attach = null; drawPreview(null); hideDimIn(); }
+function startDraw(d) { DR.P = d.P; DR.sk = d.sk; DR.attach = d.attach; DR.pts = [d]; if (d.sk) S.cur = d.sk; }
+function drawClick(e, typed) {
+  const d = typed || drawPoint(e); if (!d) return;
+  if (!DR.pts.length) { startDraw(d); drawPreview(d); refresh(); return; }
+  const a = DR.pts[DR.pts.length - 1], tool = S.tool;
+  if (tool === 'line') {
+    if (dist2(a.q, d.q) < 1e-6) return;
+    const first = DR.pts[0]; let closing = !!d.close;
+    commit(() => {
+      const f = ensureSketch(), pa = addPt(f, a);
+      if (d.close) d.pid = addPt(f, first);
+      const connected = d.pid && f.pts[d.pid] && curvesOfPoint(f, d.pid).length > 0;
+      const pb = addPt(f, d);
+      if (pb === first.pid || connected) closing = true;
+      const c = { id: nid('c'), t: 'line', a: pa, b: pb }; f.curves.push(c);
+      if (d.axis) f.cons.push({ t: d.axis, c: c.id });
+      if (d.len) f.cons.push({ t: 'len', c: c.id, v: d.len });
+    });
+    if (closing) endChain(); else DR.pts.push(d);
+    drawPreview(null); return;
+  }
+  if (tool === 'arc' && DR.pts.length === 1) { if (dist2(a.q, d.q) < 1e-6) return; DR.pts.push(d); return; }
+  if (tool === 'arc') {
+    const [p0, p1] = DR.pts, k = bulge3(p0.q, p1.q, d.q);
+    commit(() => { const f = ensureSketch(); const c = { id: nid('c'), t: 'arc', a: addPt(f, p0), b: addPt(f, p1), k: r6(k) }; f.curves.push(c); if (typed?.r) { f.cons.push({ t: 'rad', c: c.id, v: typed.r }); solve(f); } });
+    endChain(); return;
+  }
+  if (tool === 'rect') {
+    const [x0, y0] = a.q, [x1, y1] = d.q; if (Math.abs(x1 - x0) < 1e-6 || Math.abs(y1 - y0) < 1e-6) return;
+    commit(() => {
+      const f = ensureSketch(), p0 = addPt(f, a), p1 = addPt(f, { q: [x1, y0] }), p2 = addPt(f, d), p3 = addPt(f, { q: [x0, y1] });
+      const L = [[p0, p1, 'h'], [p1, p2, 'v'], [p2, p3, 'h'], [p3, p0, 'v']].map(([a, b, t]) => { const c = { id: nid('c'), t: 'line', a, b }; f.curves.push(c); f.cons.push({ t, c: c.id }); return c; });
+      if (typed?.w) { f.cons.push({ t: 'len', c: L[0].id, v: typed.w }, { t: 'len', c: L[1].id, v: typed.h }); }
+    });
+    endChain(); return;
+  }
+  if (tool === 'circle') {
+    const r = typed?.r || dist2(a.q, d.q); if (r < 1e-4) return;
+    commit(() => { const f = ensureSketch(); const c = { id: nid('c'), t: 'circle', o: addPt(f, a), r: r6(r) }; f.curves.push(c); if (typed?.r) f.cons.push({ t: 'rad', c: c.id, v: typed.r }); });
+    endChain(); return;
+  }
+  if (tool === 'poly') {
+    const r = typed?.r || dist2(a.q, d.q); if (r < 1e-4) return; const n = Math.max(3, Math.min(64, S.sides | 0)), a0 = Math.atan2(d.q[1] - a.q[1], d.q[0] - a.q[0]);
+    commit(() => {
+      const f = ensureSketch(), ids = [];
+      for (let i = 0; i < n; i++) ids.push(addPt(f, { q: [r6(a.q[0] + r * Math.cos(a0 + i * TAU / n)), r6(a.q[1] + r * Math.sin(a0 + i * TAU / n))] }));
+      ids.forEach((p, i) => f.curves.push({ id: nid('c'), t: 'line', a: p, b: ids[(i + 1) % n] }));
+    });
+    endChain();
+  }
+}
+/* anteprima di ciò che si sta disegnando (linee bianche) e misura accanto al mouse */
+function drawPreview(d) {
+  clearGroup(drawGroup); DR.cur = d; if (!d) { invalidate(); return; }
+  const P = DR.P || d.P, arr = [], pts = DR.pts.map(p => p.q), q = d.q;
+  const L = poly => arr.push(...polyLineArr(P, poly, 0.05));
+  let label = null;
+  if (pts.length) {
+    const a = pts[pts.length - 1];
+    if (S.tool === 'line') { L([...pts, q]); label = { at: [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2], text: fmt(dist2(a, q)) + ' mm', kind: 'len' }; }
+    if (S.tool === 'rect') { L([a, [q[0], a[1]], q, [a[0], q[1]], a]); label = { at: q, text: fmt(Math.abs(q[0] - a[0])) + ' × ' + fmt(Math.abs(q[1] - a[1])), kind: 'wh' }; }
+    if (S.tool === 'circle') { const r = dist2(a, q); L(Array.from({ length: 97 }, (_, i) => [a[0] + r * Math.cos(i / 96 * TAU), a[1] + r * Math.sin(i / 96 * TAU)])); L([a, q]); label = { at: q, text: '⌀ ' + fmt(2 * r), kind: 'dia' }; }
+    if (S.tool === 'poly') { const r = dist2(a, q), n = Math.max(3, S.sides | 0), a0 = Math.atan2(q[1] - a[1], q[0] - a[0]); L(Array.from({ length: n + 1 }, (_, i) => [a[0] + r * Math.cos(a0 + i * TAU / n), a[1] + r * Math.sin(a0 + i * TAU / n)])); label = { at: q, text: '⌀ ' + fmt(2 * r), kind: 'dia' }; }
+    if (S.tool === 'arc' && pts.length === 1) { L([a, q]); label = { at: q, text: fmt(dist2(a, q)) + ' mm', kind: 'none' }; }
+    if (S.tool === 'arc' && pts.length === 2) { const k = bulge3(pts[0], pts[1], q); L(curvePoly({ pts: { a: pts[0], b: pts[1] } }, { t: 'arc', a: 'a', b: 'b', k })); const g = arcInfo(pts[0], pts[1], k); label = { at: q, text: g ? 'R ' + fmt(g.r) : '', kind: 'rad' }; }
+  }
+  if (arr.length) { const l = segLines(arr, MAT.skDraw); l.renderOrder = 9; drawGroup.add(l); }
+  const w = toW(P, ...q).addScaledVector(A3(P.n), 0.05);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(w.toArray(), 3));
+  const mk = new THREE.Points(g, new THREE.PointsMaterial({ color: d.pid || d.close ? 0xf5b342 : 0xffffff, size: d.pid || d.close ? 11 : 7, sizeAttenuation: false, depthTest: false })); mk.renderOrder = 10; drawGroup.add(mk);
+  DR.label = label; showDimIn(label, P);
+  invalidate();
+}
+/* casella per scrivere la misura mentre si disegna: basta digitare un numero */
+const dimIn = $('#dimIn');
+function showDimIn(label, P) {
+  if (!label || label.kind === 'none') { if (document.activeElement !== dimIn) hideDimIn(); return; }
+  const w = toW(P, ...label.at).project(camera), r = canvas.getBoundingClientRect();
+  dimIn.style.left = ((w.x + 1) / 2 * r.width + 14) + 'px'; dimIn.style.top = ((1 - w.y) / 2 * r.height + 14) + 'px'; dimIn.hidden = false;
+  if (document.activeElement !== dimIn) dimIn.value = label.text;
+  dimIn.dataset.kind = label.kind;
+}
+function hideDimIn() { dimIn.hidden = true; if (document.activeElement === dimIn) dimIn.blur(); }
+function applyTyped() {
+  const kind = dimIn.dataset.kind, nums = dimIn.value.split(/[x×;*\s]+/).map(num).filter(v => isFinite(v) && v > 0), d = DR.cur;
+  if (!nums.length || !d || !DR.pts.length) return;
+  const a = DR.pts[DR.pts.length - 1].q;
+  if (kind === 'len') { let dx = d.q[0] - a[0], dy = d.q[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-9) { dx = 1; dy = 0; l = 1; } drawClick(null, { ...d, pid: null, close: false, q: [r6(a[0] + dx / l * nums[0]), r6(a[1] + dy / l * nums[0])], len: nums[0] }); }
+  else if (kind === 'wh') { const w = nums[0], h = nums[1] ?? nums[0], sx = d.q[0] < a[0] ? -1 : 1, sy = d.q[1] < a[1] ? -1 : 1; drawClick(null, { ...d, pid: null, q: [r6(a[0] + sx * w), r6(a[1] + sy * h)], w, h }); }
+  else if (kind === 'dia') drawClick(null, { ...d, pid: null, r: nums[0] / 2 });
+  else if (kind === 'rad') drawClick(null, { ...d, r: nums[0] });
+  dimIn.blur(); hideDimIn();
+}
+dimIn.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); applyTyped(); } if (e.key === 'Escape') { dimIn.blur(); hideDimIn(); } });
+
+function setTool(t) {
+  if (t !== S.tool) endChain();
+  S.tool = t; endActive();
+  if (t !== 'select') { S.sel = []; S.feat = null; }
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  canvas.style.cursor = t === 'select' ? '' : 'crosshair';
+  refresh();
+}
+
+/* ============ freccia dell'estrusione ============ */
+const arrow = new THREE.Group(); arrow.visible = false; scene.add(arrow);
+{
+  const m = new THREE.MeshBasicMaterial({ color: 0x4f8cff, depthTest: false, transparent: true, opacity: 0.95 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.75, 12), m); shaft.position.y = 0.375;
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 20), m); head.position.y = 0.86;
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), m);
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1.05, 8), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = 0.5; hit.userData.arrowHit = true;
+  for (const o of [shaft, head, ball]) o.renderOrder = 20;
+  arrow.add(shaft, head, ball, hit);
+}
+function arrowSpec() {
+  if (S.tool !== 'select') return null;
+  if (S.active) {
+    const f = feat(S.active); if (!f || f.type !== 'extrude') return null;
+    const s = extrudeSource(stateBefore(f), f); if (!s) return null;
+    return { B: s.base, N: A3(s.P.n), d: f.d, f };
+  }
+  if (S.sel.length && S.sel.every(s => s.k === 'reg')) {
+    const P = skPlaneOf(S.sel[0].sk); if (!P) return null;
+    return { B: toW(P, ...S.sel[0].pt), N: A3(P.n), d: 0 };
+  }
+  if (S.sel.length === 1 && S.sel[0].k === 'face') {
+    const it = S.sel[0], v = VIEW.bodies.get(it.b), g = faceGroupOf(it); if (!v || g < 0 || !v.mi.groups[g].planar) return null;
+    return { B: A3(v.mi.groups[g].c), N: A3(v.mi.groups[g].n), d: 0 };
+  }
+  return null;
+}
+let ARW = null;
+function updateArrow() { ARW = arrowSpec(); arrow.visible = !!ARW; if (ARW) { arrow.position.copy(ARW.B).addScaledVector(ARW.N, ARW.d); arrow.quaternion.setFromUnitVectors(V3(0, 1, 0), ARW.N); } scaleArrow(); positionDims(); invalidate(); }
+function scaleArrow() { if (!arrow.visible) return; const s = pxAt(camera.position.distanceTo(arrow.position)) * 78; arrow.scale.setScalar(s); }
+function axisParam(e, B, N) {
+  setRay(e); const o = ray.ray.origin, r = ray.ray.direction, w0 = B.clone().sub(o);
+  const b = N.dot(r), d = N.dot(w0), ee = r.dot(w0), den = 1 - b * b; if (den < 1e-5) return null;
+  return (b * ee - d) / den;
+}
+function newExtrude(d) {
+  const it = S.sel[0]; let src;
+  if (it.k === 'reg') src = { k: 'prof', sk: it.sk, pts: S.sel.map(s => s.pt.map(r6)) };
+  else { const v = VIEW.bodies.get(it.b), g = faceGroupOf(it); src = { k: 'face', body: it.b, n: v.mi.groups[g].n.map(r6), pt: v.mi.groups[g].c.map(r6) }; }
+  const f = { id: nid('e'), type: 'extrude', name: nextName('extrude'), src, d, op: 'new', targets: [] };
+  DOC.feats.push(f); resolveOp(f); if (f.op === 'new' || (f.src.k === 'face' && f.op === 'new')) newBodyProps(f.id);
+  S.active = f.id; S.feat = null; return f;
+}
+function opChanged(f) { if (f.op === 'new' && !DOC.props[f.id]) newBodyProps(f.id); }
+
+/* ============ gizmo Sposta / Ruota per i corpi ============ */
+const pivot = new THREE.Object3D(); scene.add(pivot);
+const tc = new TransformControls(camera, canvas); tc.setSpace('world'); tc.setSize(0.9); scene.add(tc);
+tc.addEventListener('change', invalidate);
+let gz = null;
+const selBodies = () => S.sel.filter(s => s.k === 'body').map(s => s.b).filter(id => MOD.st?.bodies.has(id));
+function bodiesBox(ids) { const b = new THREE.Box3(); for (const id of ids) { const m = MOD.st.bodies.get(id); if (!m) continue; const bb = m.boundingBox(); b.expandByPoint(A3(bb.min)); b.expandByPoint(A3(bb.max)); } return b; }
+function updateGizmo() {
+  const ids = S.tool === 'select' && !S.active && S.sel.length && S.sel.every(s => s.k === 'body') ? selBodies().filter(id => !DOC.hid[id]) : [];
+  if (!ids.length) { tc.detach(); updateArrow(); return; }
+  if (gz) return;
+  pivot.position.copy(bodiesBox(ids).getCenter(V3())); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld();
+  tc.setMode(S.gmode); tc.setRotationSnap(5 * D2R); tc.attach(pivot); updateArrow();
+}
+tc.addEventListener('dragging-changed', e => {
+  orbit.enabled = !e.value;
+  if (e.value) { pivot.updateMatrixWorld(); gz = { ids: selBodies(), M0: pivot.matrixWorld.clone() }; hlGroup.visible = false; return; }
+  if (!gz) return; const g = gz; gz = null; hlGroup.visible = true;
+  pivot.updateMatrixWorld(); const D = pivot.matrixWorld.clone().multiply(g.M0.clone().invert());
+  if (D.equals(new THREE.Matrix4())) return;
+  commit(() => addMove(g.ids, D));
+});
+tc.addEventListener('objectChange', () => {
+  if (!gz) return; pivot.updateMatrixWorld(); const D = pivot.matrixWorld.clone().multiply(gz.M0.clone().invert());
+  for (const id of gz.ids) { const v = VIEW.bodies.get(id); if (!v) continue; for (const o of [v.mesh, v.edges]) { o.matrix.copy(D); o.matrixWorldNeedsUpdate = true; } }
+  invalidate();
+});
+/* spostamenti consecutivi degli stessi corpi diventano un solo passo */
+function addMove(ids, D) {
+  const last = DOC.feats[DOC.feats.length - 1], key = [...ids].sort().join();
+  if (last?.type === 'move' && [...last.bodies].sort().join() === key) { last.m = D.clone().multiply(new THREE.Matrix4().fromArray(last.m)).elements.map(r6); return last; }
+  const f = { id: nid('m'), type: 'move', name: nextName('move'), bodies: [...ids], m: D.elements.map(r6) }; DOC.feats.push(f); return f;
+}
+
+/* ============ mouse e tocco ============ */
+let down = null, lastClick = { t: 0, x: 0, y: 0 }, hoverReq = false, lastMove = null;
+canvas.addEventListener('pointerdown', e => {
+  hidePop();
+  if (e.button !== 0) return;
+  if (tc.axis) return;   // sul gizmo: ci pensa TransformControls
+  down = { x: e.clientX, y: e.clientY, t: performance.now(), drag: null, moved: false };
+  if (S.tool !== 'select') return;
+  setRay(e);
+  if (arrow.visible && ray.intersectObject(arrow, true).some(h => h.object.userData.arrowHit)) {
+    const spec = ARW; if (!spec) return;
+    const s0 = axisParam(e, spec.B, spec.N); if (s0 === null) return;
+    orbit.enabled = false; canvas.setPointerCapture(e.pointerId);
+    pushUndo(); let f = spec.f, isNew = false;
+    if (!f) { f = newExtrude(0); isNew = true; }
+    down.drag = { kind: 'arrow', f, s0, d0: f.d, B: spec.B, N: spec.N, isNew, t: camera.position.distanceTo(spec.B) };
+    return;
+  }
+  const it = pickAt(e);
+  if (it && (it.k === 'pt' || it.k === 'crv') && (S.cur === it.sk || S.sel.some(s => sameItem(s, it)))) {
+    const f = feat(it.sk); orbit.enabled = false; canvas.setPointerCapture(e.pointerId);
+    down.drag = { kind: 'sk', it, f, P: skPlaneOf(it.sk), started: false, orig: JSON.parse(JSON.stringify({ pts: f.pts, curves: f.curves })) };
+  }
+}, true);
+canvas.addEventListener('pointermove', e => {
+  lastMove = e;
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) down.moved = true;
+  const dr = down?.drag;
+  if (dr?.kind === 'arrow') {
+    const s = axisParam(e, dr.B, dr.N); if (s === null) return;
+    const step = Math.max(0.1, niceStep(pxAt(dr.t) * 4));
+    const d = Math.round((dr.d0 + s - dr.s0) / step) * step;
+    live(() => { const f = dr.f; const sg = Math.sign(f.d) || 1; f.d = r6(d); if (!f.opUser || Math.sign(f.d) !== sg || true) resolveOp(f); opChanged(f); });
+    return;
+  }
+  if (dr?.kind === 'sk') { if (!down.moved) return; if (!dr.started) { dr.started = true; pushUndo(); } skDrag(e, dr); return; }
+  if (down) return;
+  if (!hoverReq) { hoverReq = true; requestAnimationFrame(() => { hoverReq = false; onHover(lastMove); }); }
+});
+function onHover(e) {
+  if (!e) return;
+  if (S.tool !== 'select') { const d = drawPoint(e); if (DR.pts.length) drawPreview(d); else { drawPreview(d); const h = d && !d.sk && d.attach ? { k: 'face', b: d.attach.body, g: findFace(VIEW.bodies.get(d.attach.body).mi, d.attach.n, d.attach.pt) } : null; if (JSON.stringify(h) !== JSON.stringify(S.hover)) { S.hover = h; syncHighlight(); } } return; }
+  if (tc.axis || tc.dragging) return;
+  const it = pickAt(e); let h = it ? { ...it } : null;
+  if (h?.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === h.b)) h = null;
+  const key = x => x ? JSON.stringify([x.k, x.sk, x.c, x.p, x.b, x.g, x.k === 'reg' ? x.pt : 0]) : '';
+  if (key(h) !== key(S.hover)) { S.hover = h; syncSketches(); syncHighlight(); }
+}
+canvas.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; syncSketches(); syncHighlight(); } if (S.tool !== 'select' && !DR.pts.length) drawPreview(null); });
+addEventListener('pointerup', e => {
+  if (!down) return; const d = down; down = null; orbit.enabled = true;
+  const dr = d.drag;
+  if (dr?.kind === 'arrow') {
+    liveFn?.(); liveFn = null; const f = dr.f;
+    if (Math.abs(f.d) < 1e-6 && dr.isNew) { DOC.feats = DOC.feats.filter(x => x !== f); delete DOC.props[f.id]; UNDO.pop(); S.active = null; refresh(); return; }
+    if (Math.abs(f.d - dr.d0) < 1e-9 && !dr.isNew) { UNDO.pop(); return; }
+    resolveOp(f); opChanged(f); changed(); return;
+  }
+  if (dr?.kind === 'sk' && dr.started) { liveFn?.(); liveFn = null; changed(); return; }
+  if (e.target !== canvas || d.moved || e.button !== 0) return;
+  if (S.tool !== 'select') { drawClick(e); return; }
+  const now = performance.now(), dbl = now - lastClick.t < 380 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 8;
+  lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: e.clientX, y: e.clientY };
+  const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickAt(e);
+  if (!it) { if (!add) { endActive(); clearSel(); S.cur = null; refresh(); } return; }
+  if (dbl && it.k === 'face') { if (!add) S.sel = S.sel.filter(s => !(s.k === 'face' && s.b === it.b)); select([{ k: 'body', b: it.b }], add); return; }
+  if (dbl && it.sk) { const ev = evalSketch(feat(it.sk)); select(ev.regions.map(r => ({ k: 'reg', sk: it.sk, pt: r.pt })), false); return; }
+  const item = it.k === 'face' ? { k: 'face', b: it.b, n: it.n, pt: it.pt } : it.k === 'reg' ? { k: 'reg', sk: it.sk, pt: it.pt } : it.k === 'crv' ? { k: 'crv', sk: it.sk, c: it.c } : it.k === 'pt' ? { k: 'pt', sk: it.sk, p: it.p } : it;
+  if (it.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === it.b) && !add) { select([{ k: 'body', b: it.b }], false); return; }
+  select([item], add);
+});
+canvas.addEventListener('dblclick', e => e.preventDefault());
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (S.tool !== 'select' && DR.pts.length && !down?.moved) endChain(); });
+
+/* trascinare punti e linee dello schizzo: i vincoli tengono la forma, i corpi si aggiornano subito */
+function skDrag(e, dr) {
+  setRay(e); const hp = rayPlane(dr.P); if (!hp) return;
+  const q = toL(dr.P, hp.w), st = niceStep(pxAt(hp.t) * 3), sq = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
+  live(() => {
+    const f = dr.f, it = dr.it, O = dr.orig;
+    f.pts = JSON.parse(JSON.stringify(O.pts)); for (const c of f.curves) { const oc = O.curves.find(x => x.id === c.id); if (oc) Object.assign(c, JSON.parse(JSON.stringify(oc))); }
+    if (!dr.q0) { dr.q0 = q; }
+    if (it.k === 'pt') { f.pts[it.p] = sq; solve(f, new Set([it.p])); return; }
+    const c = f.curves.find(x => x.id === it.c); if (!c) return;
+    if (c.t === 'line') { const dx = sq[0] - Math.round(dr.q0[0] / st) * st, dy = sq[1] - Math.round(dr.q0[1] / st) * st; for (const k of ['a', 'b']) { const p = O.pts[c[k]]; f.pts[c[k]] = [r6(p[0] + dx), r6(p[1] + dy)]; } solve(f, new Set([c.a, c.b])); }
+    else if (c.t === 'circle') { const o = f.pts[c.o]; c.r = r6(Math.max(0.05, Math.round(dist2(o, q) / st) * st)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = c.r; }
+    else if (c.t === 'arc') { c.k = r6(bulge3(f.pts[c.a], f.pts[c.b], q)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = r6(curveMeasure(f, c)); }
+  });
+}
+
+/* ============ pannello contestuale (strumenti suggeriti dalla selezione) ============ */
+const ctx = $('#ctx');
+const btn = (a, label, cls = '', extra = '') => `<button class="btn ${cls}" data-a="${a}" ${extra}>${label}</button>`;
+const fld = (f, label, v, extra = '') => `<div class="fld"><label>${label}</label><input data-f="${f}" value="${esc(v)}" inputmode="decimal" ${extra}></div>`;
+const OPS = { new: 'Nuovo corpo', join: 'Unisci', cut: 'Sottrai', isect: 'Interseca' };
+function renderPanel() {
+  let h = '';
+  if (!MF) h = '<h3>Carico il motore geometrico…</h3>';
+  else if (S.tool !== 'select') h = drawPanel();
+  else if (S.active && feat(S.active)) h = extrudePanel(feat(S.active));
+  else if (S.feat && feat(S.feat)) h = featPanel(feat(S.feat));
+  else if (!S.sel.length) h = idlePanel();
+  else { const k = S.sel[0].k; h = k === 'reg' ? regPanel() : k === 'face' ? facePanel() : k === 'body' ? bodyPanel() : sketchItemPanel(); }
+  ctx.innerHTML = h;
+}
+function renderPanelLive() { if (S.active) { const f = feat(S.active), i = ctx.querySelector('[data-f="ed"]'); if (f && i && document.activeElement !== i) i.value = fmt(f.d); ctx.querySelectorAll('[data-op]').forEach(b => b.classList.toggle('on', b.dataset.op === f.op)); } }
+const toolBtns = () => `<div class="tgrid">${['line', 'rect', 'circle', 'arc', 'poly'].map(t => `<button class="tbtn" data-tool="${t}"><svg class="ic"><use href="#i-${t}"/></svg>${TOOLS[t]}</button>`).join('')}</div>`;
+function planeSeg() { return `<h4>Piano dello schizzo</h4><div class="seg">${[['', 'Automatico'], ['xy', 'XY'], ['xz', 'XZ'], ['yz', 'YZ']].map(([k, l]) => `<button data-base="${k}" class="${(S.base || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div><p class="hint">Automatico: il piano è la faccia o lo schizzo sotto il mouse, altrimenti il piatto.</p>`; }
+function idlePanel() {
+  const nb = MOD.st?.bodies.size || 0, ns = DOC.feats.filter(f => f.type === 'sketch').length;
+  return `<h3>Inizia da uno schizzo</h3><p class="sub">Scegli uno strumento e clicca sul piatto o su una faccia piana.</p>${toolBtns()}
+  <ol class="steps"><li><b>Disegna</b>: le aree chiuse diventano profili, anche dove le linee si incrociano.</li><li><b>Clicca un profilo</b> e trascina la freccia blu: estrudi.</li><li>Spingendo dentro un corpo il materiale si toglie, tirando fuori da una faccia si aggiunge.</li><li><b>Doppio clic</b> su un corpo per sceglierlo tutto e spostarlo.</li></ol>
+  <p class="hint">${nb} corp${nb === 1 ? 'o' : 'i'} · ${ns} schizz${ns === 1 ? 'o' : 'i'} · ${DOC.feats.length} passi nella cronologia</p>`;
+}
+function drawPanel() {
+  const hints = {
+    line: 'Clic per ogni punto. Clic sul primo punto per chiudere, Esc o tasto destro per finire. Scrivi un numero per la lunghezza.',
+    rect: 'Clic su un angolo e poi sull\'angolo opposto. Scrivi «40x20» per le misure.',
+    circle: 'Clic sul centro e poi sul bordo. Scrivi un numero per il diametro.',
+    arc: 'Clic sull\'inizio, sulla fine e poi su un punto dell\'arco.',
+    poly: 'Clic sul centro e poi su un vertice. Scrivi un numero per il diametro.'
+  };
+  return `<h3>${TOOLS[S.tool]}</h3><p class="sub">${hints[S.tool]}</p>${toolBtns()}
+  ${S.tool === 'poly' ? `<div class="grid2">${fld('sides', 'Lati', S.sides)}</div>` : ''}
+  ${planeSeg()}<div class="row">${btn('done', 'Fine (Esc)', 'pri')}</div>`;
+}
+function regPanel() {
+  const f = feat(S.sel[0].sk), ev = evalSketch(f), area = S.sel.reduce((s, it) => s + (findRegion(ev, it.pt)?.area || 0), 0);
+  return `<h3>${S.sel.length === 1 ? 'Profilo' : S.sel.length + ' profili'}</h3><p class="sub">${esc(f.name)} · area ${fmt(area)} mm²</p>
+  <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}</div>
+  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili.</p>
+  <h4>Schizzo</h4><div class="row">${btn('allreg', 'Tutti i profili')}${btn('skedit', 'Modifica schizzo')}${btn('skhide', 'Nascondi')}</div>`;
+}
+function facePanel() {
+  const it = S.sel[0], v = VIEW.bodies.get(it.b), g = faceGroupOf(it), G = v?.mi.groups[g]; if (!G) return '';
+  if (S.sel.length > 1) return `<h3>${S.sel.length} facce</h3><div class="row">${btn('selbody', 'Scegli i corpi')}</div>`;
+  const P = frameFor(A3(G.n), A3(G.c)), bb = bbOf(faceLoops(v.mi, g, P).flat());
+  return G.planar ? `<h3>Faccia piana</h3><p class="sub">${esc(bodyProps(it.b).name)} · ${fmt(bb[2] - bb[0])} × ${fmt(bb[3] - bb[1])} mm</p>
+    <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}</div>
+    <p class="hint">Trascina la freccia: in fuori aggiunge, in dentro toglie materiale.</p>
+    <div class="row">${btn('sketchon', 'Disegna su questa faccia')}${btn('selbody', 'Scegli il corpo')}</div>`
+    : `<h3>Faccia curva</h3><p class="sub">${esc(bodyProps(it.b).name)}</p><div class="row">${btn('selbody', 'Scegli il corpo')}</div>`;
+}
+function bodyPanel() {
+  const ids = selBodies(); if (!ids.length) return '';
+  const bb = bodiesBox(ids), sz = bb.getSize(V3()), one = ids.length === 1, p = bodyProps(ids[0]);
+  return `<h3>${one ? esc(p.name) : ids.length + ' corpi'}</h3><p class="sub">${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)} mm</p>
+  ${one ? `<div class="fld"><label>Nome</label><input data-f="bname" value="${esc(p.name)}"></div><h4>Colore</h4><div class="row">${COLORS.map(c => `<button class="sw ${c === p.color ? 'on' : ''}" style="background:${c}" data-color="${c}" aria-label="Colore ${c}"></button>`).join('')}</div>` : ''}
+  <h4>Gizmo</h4><div class="seg">${[['translate', 'Sposta'], ['rotate', 'Ruota']].map(([k, l]) => `<button data-gm="${k}" class="${S.gmode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <h4>Sposta di (mm)</h4><div class="grid3">${fld('mx', 'X', 0)}${fld('my', 'Y', 0)}${fld('mz', 'Z', 0)}</div>
+  <div class="row" style="margin-top:6px">${btn('moveby', 'Sposta')}${btn('bed', 'Appoggia sul piatto')}${btn('center', 'Centra')}</div>
+  ${ids.length > 1 ? `<h4>Booleane (il primo scelto è il principale)</h4><div class="row">${btn('b-union', 'Unisci')}${btn('b-sub', 'Sottrai')}${btn('b-isect', 'Interseca')}</div>` : ''}
+  <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
+}
+function sketchItemPanel() {
+  const f = feat(S.sel[0].sk); if (!f) return '';
+  const crvs = S.sel.filter(s => s.k === 'crv').map(s => f.curves.find(c => c.id === s.c)).filter(Boolean);
+  const pts = S.sel.filter(s => s.k === 'pt').map(s => s.p).filter(p => f.pts[p]);
+  let h = `<h3>${crvs.length + pts.length > 1 ? (crvs.length + pts.length) + ' elementi' : crvs[0] ? { line: 'Linea', circle: 'Cerchio', arc: 'Arco' }[crvs[0].t] : 'Punto'}</h3><p class="sub">${esc(f.name)}</p>`;
+  if (crvs.length === 1 && !pts.length) {
+    const c = crvs[0], m = curveMeasure(f, c), has = t => f.cons.some(k => k.c === c.id && k.t === t);
+    if (c.t === 'line') h += `<div class="grid2">${fld('len', 'Lunghezza (mm)', fmt(m))}</div><h4>Vincoli</h4><div class="row">${btn('con-h', 'Orizzontale', has('h') ? 'on' : '')}${btn('con-v', 'Verticale', has('v') ? 'on' : '')}${has('len') ? btn('con-len', 'Libera la lunghezza') : ''}</div>`;
+    if (c.t === 'circle') h += `<div class="grid2">${fld('dia', 'Diametro (mm)', fmt(2 * m))}</div>`;
+    if (c.t === 'arc') h += `<div class="grid2">${fld('rad', 'Raggio (mm)', fmt(m))}</div>`;
+  }
+  if (pts.length === 1 && !crvs.length) { const p = f.pts[pts[0]]; h += `<div class="grid2">${fld('px', 'X', fmt(p[0]))}${fld('py', 'Y', fmt(p[1]))}</div>`; }
+  h += `<p class="hint">Trascina punti e linee per modificarli: i corpi si aggiornano.</p><div class="row">${btn('delsk', 'Elimina (Canc)', 'red')}${btn('allreg', 'Profili dello schizzo')}</div>`;
+  return h;
+}
+function extrudePanel(f) {
+  const err = MOD.errs[f.id];
+  return `<h3>${esc(f.name)}</h3><p class="sub">${f.src.k === 'face' ? 'Da una faccia' : 'Da ' + esc(feat(f.src.sk)?.name || 'schizzo')}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p>
+  <div class="grid2">${fld('ed', 'Distanza (mm)', fmt(f.d))}<div class="fld"><label>&nbsp;</label>${btn('flip', 'Inverti')}</div></div>
+  <h4>Operazione</h4><div class="seg ops">${btnOp('auto', 'Auto', !f.opUser)}${Object.entries(OPS).map(([k, l]) => btnOp(k, l, f.opUser && f.op === k, f.op === k)).join('')}</div>
+  <p class="hint">${f.opUser ? 'Scelta a mano.' : 'Automatica: ' + OPS[f.op].toLowerCase() + '.'} ${f.op !== 'new' && f.targets?.length ? 'Corpi: ' + f.targets.map(id => esc(bodyProps(id).name)).join(', ') : ''}</p>
+  <div class="row">${btn('ok', 'Fatto (Invio)', 'pri')}${btn('delfeat', 'Elimina passo', 'red')}</div>`;
+}
+const btnOp = (k, l, on, cur) => `<button data-op="${k}" class="${on ? 'on' : cur ? 'cur' : ''}">${l}</button>`;
+function featPanel(f) {
+  const err = MOD.errs[f.id];
+  let h = `<h3>${esc(f.name)}</h3><p class="sub">${LABEL[f.type]}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p><div class="fld"><label>Nome</label><input data-f="fname" value="${esc(f.name)}"></div>`;
+  if (f.type === 'sketch') h += `<p class="hint">${f.curves.length} curve · ${evalSketch(f).regions.length} profili${f.attach ? ' · segue la faccia su cui è disegnato' : ''}</p><div class="row">${btn('skedit', 'Modifica')}${btn('allreg', 'Profili')}${btn('skhide', DOC.hid[f.id] ? 'Mostra' : 'Nascondi')}</div>`;
+  if (f.type === 'move') { const M = new THREE.Matrix4().fromArray(f.m), t = V3().setFromMatrixPosition(M); h += `<p class="hint">Spostamento ${fmt(t.x)}, ${fmt(t.y)}, ${fmt(t.z)} mm di ${f.bodies.length} corp${f.bodies.length === 1 ? 'o' : 'i'}</p>`; }
+  if (f.type === 'bool') h += `<p class="hint">${{ union: 'Unione', sub: 'Sottrazione', isect: 'Intersezione' }[f.kind]} su ${esc(bodyProps(f.target).name)}</p>`;
+  h += `<div class="row" style="margin-top:8px">${btn('delfeat', 'Elimina passo', 'red')}</div><p class="hint">I passi successivi si ricalcolano da soli.</p>`;
+  return h;
+}
+ctx.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.tool) return setTool(t.dataset.tool);
+  if (t.dataset.base !== undefined) { S.base = t.dataset.base || null; endChain(); renderPanel(); return; }
+  if (t.dataset.gm) { S.gmode = t.dataset.gm; tc.setMode(S.gmode); renderPanel(); return; }
+  if (t.dataset.color) { const id = selBodies()[0]; commit(() => { DOC.props[id] = { ...bodyProps(id), color: t.dataset.color }; }); return; }
+  if (t.dataset.op) { const f = feat(S.active); commit(() => { f.opUser = t.dataset.op !== 'auto'; if (f.opUser) f.op = t.dataset.op; resolveOp(f); opChanged(f); }); return; }
+  action(t.dataset.a);
+});
+ctx.addEventListener('change', e => { const i = e.target.closest('[data-f]'); if (i) field(i.dataset.f, i.value); });
+ctx.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) { e.target.blur(); } e.stopPropagation(); });
+function action(a) {
+  const f0 = S.sel[0] && S.sel[0].sk && feat(S.sel[0].sk);
+  switch (a) {
+    case 'done': setTool('select'); break;
+    case 'extrude': { if (!arrowSpec()) { toast('Scegli un profilo o una faccia piana'); break; } pushUndo(); newExtrude(S.sel[0].k === 'face' ? 5 : 10); changed(); toast('Trascina la freccia o scrivi la distanza'); break; }
+    case 'ok': endActive(); clearSel(); refresh(); break;
+    case 'flip': { const f = feat(S.active); commit(() => { f.d = -f.d; resolveOp(f); opChanged(f); }); break; }
+    case 'delfeat': { const id = S.active || S.feat; commit(() => { DOC.feats = DOC.feats.filter(f => f.id !== id); }); S.active = null; S.feat = null; refresh(); break; }
+    case 'allreg': { const id = f0?.id || S.feat; const ev = evalSketch(feat(id)); select(ev.regions.map(r => ({ k: 'reg', sk: id, pt: r.pt })), false); break; }
+    case 'skedit': { const id = f0?.id || S.feat; S.cur = id; select(feat(id).curves.map(c => ({ k: 'crv', sk: id, c: c.id })), false); toast('Trascina punti e linee; clicca una linea per le misure'); break; }
+    case 'skhide': { const id = f0?.id || S.feat; commit(() => { if (DOC.hid[id]) delete DOC.hid[id]; else DOC.hid[id] = true; }); if (DOC.hid[id]) { clearSel(); S.cur = null; refresh(); } break; }
+    case 'selbody': select([...new Set(S.sel.map(s => s.b))].map(b => ({ k: 'body', b })), false); break;
+    case 'sketchon': { const it = S.sel[0], v = VIEW.bodies.get(it.b), g = faceGroupOf(it), G = v.mi.groups[g]; const m = matchSketch(frameFor(A3(G.n), A3(G.c))); setTool('line'); DR.P = m.P; DR.sk = m.sk; DR.attach = m.sk ? m.attach : { body: it.b, n: G.n.map(r6), pt: G.c.map(r6) }; lookAt(A3(G.c), A3(G.n)); toast('Disegna sulla faccia'); break; }
+    case 'moveby': { const v = ['mx', 'my', 'mz'].map(k => num(ctx.querySelector(`[data-f="${k}"]`).value) || 0); if (v.some(x => x)) commit(() => addMove(selBodies(), new THREE.Matrix4().makeTranslation(...v))); break; }
+    case 'bed': { const bb = bodiesBox(selBodies()); if (Math.abs(bb.min.z) > 1e-6) commit(() => addMove(selBodies(), new THREE.Matrix4().makeTranslation(0, 0, -bb.min.z))); break; }
+    case 'center': { const c = bodiesBox(selBodies()).getCenter(V3()); commit(() => addMove(selBodies(), new THREE.Matrix4().makeTranslation(-c.x, -c.y, 0))); break; }
+    case 'b-union': case 'b-sub': case 'b-isect': { const ids = selBodies(); commit(() => DOC.feats.push({ id: nid('b'), type: 'bool', name: nextName('bool'), kind: a.slice(2), target: ids[0], tools: ids.slice(1) })); select([{ k: 'body', b: ids[0] }], false); break; }
+    case 'hide': commit(() => { for (const id of selBodies()) DOC.hid[id] = true; }); clearSel(); refresh(); break;
+    case 'stlsel': exportSTL(selBodies()); break;
+    case 'del': case 'delsk': deleteSel(); break;
+    case 'con-h': case 'con-v': case 'con-len': { const c = S.sel[0].c, t = a.slice(4); commit(() => { const i = f0.cons.findIndex(k => k.c === c && k.t === t); if (i >= 0) f0.cons.splice(i, 1); else { f0.cons = f0.cons.filter(k => !(k.c === c && (k.t === 'h' || k.t === 'v'))); f0.cons.push({ t, c }); solve(f0, new Set([f0.curves.find(x => x.id === c).a])); } }); break; }
+  }
+}
+function field(k, val) {
+  const v = num(val), f0 = S.sel[0]?.sk && feat(S.sel[0].sk);
+  if (k === 'sides') { if (v >= 3) S.sides = Math.round(v); return; }
+  if (k === 'bname') { const id = selBodies()[0]; commit(() => { DOC.props[id] = { ...bodyProps(id), name: val.trim() || 'Corpo' }; }); return; }
+  if (k === 'fname') { const f = feat(S.feat); commit(() => { f.name = val.trim() || f.name; }); return; }
+  if (['mx', 'my', 'mz'].includes(k)) return;
+  if (!isFinite(v)) { renderPanel(); return; }
+  if (k === 'ed') { const f = feat(S.active); if (Math.abs(v) < 1e-6) return; commit(() => { f.d = v; resolveOp(f); opChanged(f); }); return; }
+  if (!f0) return;
+  const c = f0.curves.find(x => x.id === S.sel[0].c);
+  commit(() => {
+    if (k === 'len' && c && v > 0) { f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'len')); f0.cons.push({ t: 'len', c: c.id, v }); solve(f0, new Set([c.a])); }
+    if ((k === 'dia' || k === 'rad') && c && v > 0) { const r = k === 'dia' ? v / 2 : v; f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f0.cons.push({ t: 'rad', c: c.id, v: r }); solve(f0); }
+    if ((k === 'px' || k === 'py')) { const p = S.sel[0].p; f0.pts[p][k === 'px' ? 0 : 1] = v; solve(f0, new Set([p])); }
+  });
+}
+function deleteSel() {
+  if (S.active) { action('delfeat'); return; }
+  if (S.feat) { action('delfeat'); return; }
+  const it = S.sel[0]; if (!it) return;
+  if (it.k === 'body') { const ids = selBodies(); commit(() => DOC.feats.push({ id: nid('d'), type: 'del', name: nextName('del'), bodies: ids })); clearSel(); refresh(); return; }
+  if (it.k === 'crv' || it.k === 'pt') {
+    const f = feat(it.sk);
+    commit(() => {
+      const ids = new Set(S.sel.filter(s => s.k === 'crv').map(s => s.c));
+      for (const s of S.sel) if (s.k === 'pt') for (const c of curvesOfPoint(f, s.p)) ids.add(c.id);
+      skRemoveCurves(f, [...ids]);
+      if (!f.curves.length) DOC.feats = DOC.feats.filter(x => x !== f);
+    });
+    clearSel(); refresh(); return;
+  }
+  toast(it.k === 'reg' ? 'Per togliere un profilo elimina le sue linee (clic su una linea, poi Canc)' : 'Scegli il corpo con un doppio clic per eliminarlo');
+}
+
+/* ============ cronologia ed elementi ============ */
+const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x' };
+function renderHistory() {
+  const el = $('#hist');
+  el.innerHTML = DOC.feats.length ? DOC.feats.map(f => `<button class="hi ${MOD.errs[f.id] ? 'err' : ''} ${S.active === f.id || S.feat === f.id ? 'on' : ''}" data-h="${f.id}" title="${esc(MOD.errs[f.id] || f.name)}"><svg class="ic"><use href="#i-${ICON[f.type]}"/></svg>${esc(f.name)}</button>`).join('<span class="harr">›</span>')
+    : '<span class="hempty">La cronologia dei passi comparirà qui: ogni schizzo ed estrusione si potrà riaprire e modificare.</span>';
+  el.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('#hist').addEventListener('click', e => {
+  const b = e.target.closest('[data-h]'); if (!b) return; const f = feat(b.dataset.h); if (!f) return;
+  if (S.tool !== 'select') setTool('select');
+  S.sel = []; S.active = null; S.feat = null;
+  if (f.type === 'extrude') S.active = f.id; else S.feat = f.id;
+  S.cur = f.type === 'sketch' ? f.id : f.type === 'extrude' && f.src.k === 'prof' ? f.src.sk : null;
+  refresh();
+});
+function renderItems() {
+  const el = $('#itemsList'); if ($('#items').hidden) return;
+  const bodies = [...(MOD.st?.bodies.keys() || [])], sks = DOC.feats.filter(f => f.type === 'sketch');
+  const eye = (id) => `<button class="eye" data-vis="${id}" title="${DOC.hid[id] ? 'Mostra' : 'Nascondi'}"><svg class="ic"><use href="#i-${DOC.hid[id] ? 'eyeoff' : 'eye'}"/></svg></button>`;
+  el.innerHTML = `<h4>Corpi</h4>${bodies.length ? bodies.map(id => `<div class="li ${S.sel.some(s => s.k === 'body' && s.b === id) ? 'on' : ''} ${DOC.hid[id] ? 'off' : ''}"><span class="dot" style="background:${bodyProps(id).color}"></span><button class="nm" data-ib="${id}">${esc(bodyProps(id).name)}</button>${eye(id)}</div>`).join('') : '<p class="hint">Nessun corpo</p>'}
+  <h4>Schizzi</h4>${sks.length ? sks.map(f => `<div class="li ${S.cur === f.id ? 'on' : ''} ${DOC.hid[f.id] ? 'off' : ''}"><svg class="ic sm"><use href="#i-sketch"/></svg><button class="nm" data-is="${f.id}">${esc(f.name)}</button>${eye(f.id)}</div>`).join('') : '<p class="hint">Nessuno schizzo</p>'}`;
+}
+$('#itemsList').addEventListener('click', e => {
+  const v = e.target.closest('[data-vis]'), b = e.target.closest('[data-ib]'), s = e.target.closest('[data-is]');
+  if (v) { const id = v.dataset.vis; commit(() => { if (DOC.hid[id]) delete DOC.hid[id]; else DOC.hid[id] = true; }); return; }
+  if (S.tool !== 'select') setTool('select');
+  if (b) { if (DOC.hid[b.dataset.ib]) return toast('Il corpo è nascosto: mostralo con l\'occhio'); select([{ k: 'body', b: b.dataset.ib }], e.shiftKey || e.ctrlKey); }
+  if (s) { S.sel = []; S.active = null; S.feat = s.dataset.is; S.cur = s.dataset.is; refresh(); }
+});
+$('#bItems').onclick = () => { $('#items').hidden = !$('#items').hidden; $('#bItems').classList.toggle('on', !$('#items').hidden); store.set('f3v2items', !$('#items').hidden); renderItems(); };
+if (store.get('f3v2items', true)) { $('#items').hidden = false; $('#bItems').classList.add('on'); }
+
+/* ============ quote dello schizzo (clic per modificare) ============ */
+const dimsEl = $('#dims'); let DIMS = [];
+function renderDims() {
+  DIMS = []; const f = S.cur && feat(S.cur), P = f && skPlaneOf(f.id);
+  if (f && P && S.tool === 'select' && !DOC.hid[f.id]) {
+    const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
+    for (const c of f.curves) {
+      const con = f.cons.find(k => k.c === c.id && (k.t === 'len' || k.t === 'rad')), on = selC.has(c.id);
+      if (!con && !on) continue;
+      const m = curveMeasure(f, c); let at, text, kind;
+      if (c.t === 'line') { const a = f.pts[c.a], b = f.pts[c.b], l = Math.max(1e-9, dist2(a, b)); at = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / l * 0.001, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * 0.001]; text = fmt(m); kind = 'len'; }
+      else if (c.t === 'circle') { const o = f.pts[c.o]; at = [o[0] + c.r * 0.7071, o[1] + c.r * 0.7071]; text = '⌀' + fmt(2 * m); kind = 'dia'; }
+      else { const g = arcInfo(f.pts[c.a], f.pts[c.b], c.k); if (!g) continue; const t = g.a0 + g.th / 2; at = [g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]; text = 'R' + fmt(m); kind = 'rad'; }
+      DIMS.push({ w: toW(P, ...at), text, kind, c: c.id, fixed: !!con, sk: f.id });
+    }
+  }
+  dimsEl.innerHTML = DIMS.map((d, i) => `<button class="dim ${d.fixed ? 'fix' : ''}" data-dim="${i}" title="${d.fixed ? 'Misura bloccata: clic per cambiarla' : 'Clic per bloccare questa misura'}">${d.text}</button>`).join('');
+  positionDims();
+}
+function positionDims() {
+  const r = canvas.getBoundingClientRect(), al = $('#arwLbl');
+  if (ARW && S.active) { const p = arrow.position.clone().addScaledVector(ARW.N, arrow.scale.x * 1.15).project(camera); al.hidden = false; al.textContent = fmt(ARW.d) + ' mm'; al.style.transform = `translate(${(p.x + 1) / 2 * r.width + 12}px,${(1 - p.y) / 2 * r.height - 10}px)`; } else al.hidden = true;
+  if (!DIMS.length) return;
+  DIMS.forEach((d, i) => { const el = dimsEl.children[i]; if (!el) return; const p = d.w.clone().project(camera); el.style.transform = `translate(${(p.x + 1) / 2 * r.width}px,${(1 - p.y) / 2 * r.height}px) translate(-50%,-50%)`; el.style.display = p.z > 1 ? 'none' : ''; });
+}
+dimsEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-dim]'); if (!b) return; const d = DIMS[+b.dataset.dim]; if (!d) return;
+  const inp = document.createElement('input'); inp.className = 'dimedit'; inp.value = d.text.replace(/^[⌀R]/, ''); inp.inputMode = 'decimal';
+  b.replaceWith(inp); inp.style.transform = b.style.transform; inp.focus(); inp.select();
+  let done = false;
+  const fin = ok => {
+    if (done) return; done = true; const v = num(inp.value);
+    if (ok && v > 0) { const f = feat(d.sk), c = f.curves.find(x => x.id === d.c); commit(() => { if (d.kind === 'len') { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'len')); f.cons.push({ t: 'len', c: c.id, v }); solve(f, new Set([c.a])); } else { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f.cons.push({ t: 'rad', c: c.id, v: d.kind === 'dia' ? v / 2 : v }); solve(f); } }); }
+    else renderDims();
+  };
+  inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); });
+  inp.addEventListener('blur', () => fin(true));
+});
+
+/* ============ viste ============ */
+function lookAt(target, dir, dist) {
+  const box = new THREE.Box3(); for (const [, v] of visibleBodies()) box.expandByObject(v.mesh);
+  const r = dist || (box.isEmpty() ? 140 : Math.max(60, box.getSize(V3()).length() * 1.4));
+  orbit.target.copy(target); camera.position.copy(target).addScaledVector(dir.clone().normalize(), r);
+  if (Math.abs(dir.clone().normalize().z) > 0.999) camera.up.set(0, 1, 0); else camera.up.set(0, 0, 1);
+  camera.lookAt(target); orbit.update(); camera.up.set(0, 0, 1); invalidate();
+}
+function fitView(dir = V3(0.55, -0.75, 0.55)) {
+  const box = new THREE.Box3(); for (const [, v] of visibleBodies()) box.expandByObject(v.mesh);
+  for (const { f, P } of visibleSketches()) for (const p of Object.values(f.pts)) box.expandByPoint(toW(P, ...p));
+  if (box.isEmpty()) box.set(V3(-60, -60, 0), V3(60, 60, 30));
+  const c = box.getCenter(V3()), s = box.getSize(V3()).length();
+  lookAt(c, dir, Math.max(50, s / (2 * Math.tan(camera.fov * D2R / 2)) * 1.15));
+}
+$('#views').addEventListener('click', e => {
+  const v = e.target.closest('[data-view]')?.dataset.view; if (!v) return;
+  const D = { iso: V3(0.55, -0.75, 0.55), top: V3(0, -0.0001, 1), front: V3(0, -1, 0), right: V3(1, 0, 0) };
+  fitView(D[v] || D.iso);
+});
+
+/* ============ file ============ */
+let downloads = null;
+(window.claude?.use?.('downloads') ?? Promise.resolve(null)).then(d => { downloads = d; }).catch(() => {});
+async function saveFile(filename, data) {
+  if (!downloads) {
+    try { const blob = data instanceof Blob ? data : new Blob([data]); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); toast('File pronto: ' + filename); }
+    catch { toast('Il salvataggio dei file non è disponibile in questa vista', 4000); }
+    return;
+  }
+  try { await downloads.save({ filename, data }); toast('File pronto: ' + filename); }
+  catch (e) { if (e?.code === 'host_unavailable') toast('Questa app non può salvare file: aprila nel browser o su computer', 4500); else if (e?.code !== 'declined') toast('Salvataggio non riuscito (' + (e?.code || 'errore') + ')'); }
+}
+const fileName = ext => (DOC.name || 'progetto').replace(/[^\w\- àèéìòù]+/gi, '').trim().replace(/\s+/g, '_') + ext;
+function exportSTL(ids) {
+  ids = (ids?.length ? ids : [...MOD.st.bodies.keys()].filter(id => !DOC.hid[id]));
+  if (!ids.length) return toast('Non c\'è nessun corpo da esportare');
+  let n = 0; const mis = ids.map(id => meshInfo(MOD.st.bodies.get(id))); for (const mi of mis) n += mi.nt;
+  const buf = new ArrayBuffer(84 + 50 * n), dv = new DataView(buf); const hdr = 'Forma3D 2 STL'; for (let i = 0; i < hdr.length; i++) dv.setUint8(i, hdr.charCodeAt(i));
+  dv.setUint32(80, n, true); let o = 84;
+  for (const mi of mis) for (let t = 0; t < mi.nt; t++) {
+    dv.setFloat32(o, mi.tn[t * 3], true); dv.setFloat32(o + 4, mi.tn[t * 3 + 1], true); dv.setFloat32(o + 8, mi.tn[t * 3 + 2], true); o += 12;
+    for (let k = 0; k < 3; k++) { const p = mi.tv[t * 3 + k] * 3; dv.setFloat32(o, mi.pos[p], true); dv.setFloat32(o + 4, mi.pos[p + 1], true); dv.setFloat32(o + 8, mi.pos[p + 2], true); o += 12; }
+    dv.setUint16(o, 0, true); o += 2;
+  }
+  saveFile(fileName('.stl'), new Uint8Array(buf));
+}
+function loadDoc(d, msg) {
+  if (!d || !Array.isArray(d.feats)) return toast('File non valido');
+  DOC = { ...blankDoc(), ...d }; UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
+  $('#pname').value = DOC.name; changed(); fitView(); if (msg) toast(msg);
+}
+$('#bNew').onclick = () => { if (DOC.feats.length && !confirm('Iniziare un nuovo progetto? Quello attuale verrà sostituito (salvalo prima con «Salva»).')) return; loadDoc(blankDoc(), 'Nuovo progetto'); };
+$('#bSave').onclick = () => saveFile(fileName('.forma3d.json'), new TextEncoder().encode(JSON.stringify({ format: 'forma3d2', doc: DOC })));
+$('#bOpen').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const o = JSON.parse(await f.text()); loadDoc(o.doc || o, 'Aperto: ' + f.name); } catch { toast('Non riesco a leggere il file'); } };
+$('#bStl').onclick = () => exportSTL();
+$('#pname').addEventListener('change', () => commit(() => { DOC.name = $('#pname').value.trim() || 'Progetto senza nome'; }));
+function undo() { if (!UNDO.length) return; REDO.push(snapDoc()); DOC = JSON.parse(UNDO.pop()); S.active = null; endChain(); $('#pname').value = DOC.name; changed(); }
+function redo() { if (!REDO.length) return; UNDO.push(snapDoc()); DOC = JSON.parse(REDO.pop()); S.active = null; endChain(); $('#pname').value = DOC.name; changed(); }
+$('#bUndo').onclick = undo; $('#bRedo').onclick = redo;
+document.querySelectorAll('#tools [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('#bHelp').onclick = () => { $('#help').hidden = false; };
+$('#help').addEventListener('click', e => { if (e.target.id === 'help' || e.target.closest('[data-close]')) $('#help').hidden = true; });
+function hidePop() {}
+
+/* ============ tastiera ============ */
+addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && k.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (ctrl && k.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (ctrl && k.toLowerCase() === 's') { e.preventDefault(); $('#bSave').click(); return; }
+  if (ctrl) return;
+  if (S.tool !== 'select' && DR.pts.length && /^[0-9.,]$/.test(k) && !dimIn.hidden) { e.preventDefault(); dimIn.value = k; dimIn.focus(); return; }
+  if (S.active && /^[0-9.,-]$/.test(k)) { const i = ctx.querySelector('[data-f="ed"]'); if (i) { e.preventDefault(); i.value = k; i.focus(); } return; }
+  if (k === 'Escape') { if (!$('#help').hidden) { $('#help').hidden = true; return; } if (S.tool !== 'select') { if (DR.pts.length) endChain(); else setTool('select'); return; } if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); return; } clearSel(); S.cur = null; refresh(); return; }
+  if (k === 'Enter') { if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); } else if (S.tool !== 'select' && DR.pts.length) endChain(); return; }
+  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel(); return; }
+  const map = { l: 'line', r: 'rect', c: 'circle', a: 'arc', p: 'poly', v: 'select' };
+  if (map[k.toLowerCase()]) { setTool(map[k.toLowerCase()]); return; }
+  if (k.toLowerCase() === 'e' && arrow.visible && !S.active) { action('extrude'); return; }
+  if (k.toLowerCase() === 'f') { fitView(); return; }
+  if (k.toLowerCase() === 'g' && selBodies().length) { S.gmode = S.gmode === 'translate' ? 'rotate' : 'translate'; tc.setMode(S.gmode); renderPanel(); }
+});
+
+/* ============ avvio ============ */
+function loop() {
+  requestAnimationFrame(loop); orbit.update();
+  if (dirty) { dirty = false; scaleArrow(); positionDims(); if (DR.label && S.tool !== 'select' && DR.cur) showDimIn(DR.label, DR.P || DR.cur.P); renderer.render(scene, camera); }
+}
+resize(); loop();
+{ const d = store.get('f3v2doc', null); if (d && Array.isArray(d.feats)) DOC = { ...blankDoc(), ...d }; $('#pname').value = DOC.name; }
+renderPanel(); renderHistory(); renderItems();
+import('manifold-3d').then(m => m.default(mfOpts())).then(w => {
+  w.setup(); MF = w; $('#loading').hidden = true;
+  try { changed(); } catch (e) { console.error(e); DOC = blankDoc(); changed(); toast('Il progetto salvato non si apre: ne inizio uno nuovo'); }
+  fitView();
+}).catch(e => { console.warn('Manifold non disponibile', e); $('#loading').innerHTML = '<div>Il motore geometrico non si è caricato. Ricarica la pagina.</div>'; });
