@@ -1,7 +1,7 @@
 /* ============ schizzo: curve, aree chiuse automatiche, vincoli ============
    Schizzo = { id, type:'sketch', name, plane:{o,u,v,n}, attach?:{body,n,pt}, pts:{pid:[x,y]}, curves:[…], cons:[…] }
-   curve: {id,t:'line',a,b} | {id,t:'circle',o,r} | {id,t:'arc',a,b,k} (k = bulge = tan(angolo/4), positivo = antiorario da a a b)
-   vincoli: {t:'h'|'v', c} (linea orizzontale/verticale), {t:'len', c, v}, {t:'rad', c, v} */
+   curve: {id,t:'line',a,b} | {id,t:'circle',o,r} | {id,t:'arc',o,a,b} (centro o, antiorario da a a b)
+   vincoli e quote: vedi 2b-cons.js. arcInfo/bulge3 servono solo a disegnare l'arco per 3 punti e a convertire i vecchi archi. */
 const circN = r => Math.max(40, Math.min(128, Math.ceil(TAU * Math.abs(r) / 0.8)));
 function arcInfo(a, b, k) {
   const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
@@ -22,11 +22,16 @@ function bulge3(a, b, p) {
   const ccw = m(B - A), th = m(P - A) < ccw ? ccw : ccw - TAU;
   return Math.tan(th / 4);
 }
-function arcSetR(sk, c, r) {
-  const a = sk.pts[c.a], b = sk.pts[c.b], d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(r > d / 2 + 1e-9)) r = d / 2 + 1e-6;
-  const g = arcInfo(a, b, c.k); let th = 2 * Math.asin(Math.min(1, d / (2 * r)));
-  if (g && Math.abs(g.th) > Math.PI) th = TAU - th;
-  c.k = Math.tan(th / 4) * (c.k < 0 ? -1 : 1);
+/* arco per 3 clic (inizio, fine, punto di passaggio) → centro e verso antiorario */
+function arcFrom3(a, b, p) {
+  const k = bulge3(a, b, p), g = arcInfo(a, b, k); if (!g) return null;
+  return { o: g.c, a: k > 0 ? a : b, b: k > 0 ? b : a, r: g.r, swap: k < 0 };
+}
+function arcGeo(sk, c) {
+  const o = sk.pts[c.o], a = sk.pts[c.a], b = sk.pts[c.b]; if (!o || !a || !b) return null;
+  const r = Math.hypot(a[0] - o[0], a[1] - o[1]); if (r < 1e-9) return null;
+  const a0 = Math.atan2(a[1] - o[1], a[0] - o[0]); let th = ((Math.atan2(b[1] - o[1], b[0] - o[0]) - a0) % TAU + TAU) % TAU; if (th < 1e-9) th = TAU;
+  return { c: o, r, a0, th };
 }
 function curvePoly(sk, c) {
   const P = id => sk.pts[id];
@@ -37,7 +42,7 @@ function curvePoly(sk, c) {
     out.push(out[0]); return out;
   }
   if (c.t === 'arc') {
-    const a = P(c.a), b = P(c.b); if (!a || !b) return null; const g = arcInfo(a, b, c.k); if (!g) return [a, b];
+    const a = P(c.a), b = P(c.b); if (!a || !b) return null; const g = arcGeo(sk, c); if (!g) return [a, b];
     const n = Math.max(2, Math.ceil(Math.abs(g.th) / TAU * circN(g.r))), out = [a];
     for (let i = 1; i < n; i++) { const t = g.a0 + g.th * i / n; out.push([g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]); }
     out.push(b); return out;
@@ -154,38 +159,17 @@ function computeRegions(sk) {
 }
 function findRegion(ev, p) { let best = null; for (const r of ev.regions) if (inRegion(r, p) && (!best || r.area < best.area)) best = r; return best; }
 
-/* Vincoli: proiezioni ripetute (i punti in `pinned` restano fermi). Le coincidenze sono punti condivisi. */
-function solve(sk, pinned = new Set()) {
-  const P = sk.pts, C = new Map(sk.curves.map(c => [c.id, c]));
-  sk.cons = sk.cons.filter(k => C.has(k.c));
-  for (const k of sk.cons) if (k.t === 'rad') { const c = C.get(k.c); if (c.t === 'circle') c.r = k.v; else if (c.t === 'arc') arcSetR(sk, c, k.v); }
-  for (let it = 0; it < 200; it++) {
-    let err = 0;
-    for (const k of sk.cons) {
-      if (k.t === 'rad') continue; const c = C.get(k.c); if (c.t !== 'line') continue;
-      const a = P[c.a], b = P[c.b]; if (!a || !b) continue;
-      const wa = pinned.has(c.a) ? 0 : 1, wb = pinned.has(c.b) ? 0 : 1, w = wa + wb; if (!w) continue;
-      if (k.t === 'h' || k.t === 'v') { const i = k.t === 'h' ? 1 : 0, d = b[i] - a[i]; err = Math.max(err, Math.abs(d)); a[i] += d * wa / w; b[i] -= d * wb / w; }
-      else if (k.t === 'len') {
-        let dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1e-9) { dx = 1; dy = 0; L = 1e-9; }
-        const e = L - k.v; err = Math.max(err, Math.abs(e)); const ux = dx / L, uy = dy / L;
-        a[0] += ux * e * wa / w; a[1] += uy * e * wa / w; b[0] -= ux * e * wb / w; b[1] -= uy * e * wb / w;
-      }
-    }
-    if (err < 1e-8) break;
-  }
-  for (const id in P) P[id] = [r6(P[id][0]), r6(P[id][1])];
-}
 /* misura attuale di una curva (lunghezza, raggio) */
 function curveMeasure(sk, c) {
   if (c.t === 'line') { const a = sk.pts[c.a], b = sk.pts[c.b]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }
   if (c.t === 'circle') return c.r;
-  if (c.t === 'arc') { const g = arcInfo(sk.pts[c.a], sk.pts[c.b], c.k); return g ? g.r : 0; }
+  if (c.t === 'arc') { const g = arcGeo(sk, c); return g ? g.r : 0; }
   return 0;
 }
 function skRemoveCurves(sk, ids) {
-  const del = new Set(ids); sk.curves = sk.curves.filter(c => !del.has(c.id)); sk.cons = sk.cons.filter(k => !del.has(k.c));
+  const del = new Set(ids); sk.curves = sk.curves.filter(c => !del.has(c.id));
   const used = new Set(); for (const c of sk.curves) for (const k of ['a', 'b', 'o']) if (c[k]) used.add(c[k]);
   for (const p in sk.pts) if (!used.has(p)) delete sk.pts[p];
+  sk.cons = sk.cons.filter(k => !del.has(k.c) && !del.has(k.d) && [k.p, k.q].every(p => p === undefined || p === 'O' || sk.pts[p]));
 }
 const curvesOfPoint = (sk, pid) => sk.curves.filter(c => c.a === pid || c.b === pid || c.o === pid);

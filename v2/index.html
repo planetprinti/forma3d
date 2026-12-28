@@ -79,6 +79,15 @@ h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px;text-tra
 .dim.fix{border:1.5px solid var(--warn);color:#ffd28a}
 .dimedit{width:76px;border:2px solid var(--acc);font-size:13px;outline:none}
 #arwLbl{position:absolute;left:0;top:0;z-index:4;pointer-events:none;background:var(--acc);color:#fff;font:600 12.5px/1 Inter;padding:5px 7px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#infLbl{position:absolute;left:0;top:0;z-index:4;pointer-events:none;background:#7c3aed;color:#fff;font:600 11.5px/1 Inter;padding:4px 6px;border-radius:6px;white-space:nowrap}
+.cg{position:absolute;left:0;top:0;pointer-events:auto;background:#2b2440;color:#d6c8ff;border:1px solid #7c5cd6;font:700 10.5px/1 Inter;min-width:17px;height:17px;padding:0 3px;border-radius:5px;display:grid;place-items:center;cursor:pointer}
+.cg.on,.cg:hover{background:#7c3aed;color:#fff;border-color:#c4b5fd}
+.dim .x{margin-left:5px;color:#ff8a8a;font-weight:700;cursor:pointer;display:none}.dim.fix:hover .x{display:inline}
+.dim.drv{border-style:dashed;color:#9aa4b2}
+.dof{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;background:#14161a;margin:6px 0;font-size:12.5px}
+.dof b{width:10px;height:10px;border-radius:50%;background:#9ec2ff;flex:none}.dof.ok b{background:#4ade80}.dof.bad b{background:#ef4444}
+.conl{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.conl span{display:inline-flex;align-items:center;gap:4px;background:#2b2440;border:1px solid #7c5cd6;color:#d6c8ff;border-radius:6px;padding:3px 6px;font-size:12px}
+.conl span button{background:none;border:0;color:#ff8a8a;font-weight:700;cursor:pointer;padding:0 2px}
 #dimIn{position:absolute;z-index:5;width:110px;height:30px;border:2px solid var(--acc);border-radius:8px;background:#14161a;padding:0 8px;font:600 13px Inter;font-variant-numeric:tabular-nums;pointer-events:auto}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#2b3039;border:1px solid var(--line);padding:9px 14px;border-radius:10px;z-index:9;box-shadow:0 6px 20px #0007;max-width:90%}
 #loading{position:absolute;inset:0;display:grid;place-items:center;background:#15171bcc;z-index:8;font-weight:600}
@@ -148,6 +157,7 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
   <div class="float" id="ctx"></div>
   <div id="dims"></div>
   <div id="arwLbl" hidden></div>
+  <div id="infLbl" hidden></div>
   <input id="dimIn" hidden aria-label="Misura">
   <div id="toast" hidden></div>
   <div id="loading">Carico il motore geometrico…</div>
@@ -169,8 +179,14 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <h3>3. Selezione</h3>
  <ul><li>Clic = faccia, profilo o linea. <b>Doppio clic</b> su un corpo = tutto il corpo (poi lo sposti o lo ruoti col gizmo, <kbd>G</kbd> cambia modalità).</li>
  <li><kbd>Maiusc</kbd>+clic aggiunge alla selezione. Il pannello a destra mostra solo gli strumenti utili per ciò che hai scelto.</li>
- <li>Con uno schizzo scelto puoi trascinare punti e linee: rettangoli restano rettangoli, le misure bloccate (riquadro arancione) restano fisse. Clicca una quota per cambiarla.</li></ul>
- <h3>4. Cronologia ed elementi</h3>
+ <li>Con uno schizzo scelto puoi trascinare punti e linee: si muove solo ciò che i vincoli lasciano libero.</li></ul>
+ <h3>4. Vincoli e quote</h3>
+ <ul><li>Mentre disegni compare un'etichetta viola quando la linea è <b>orizzontale</b>, <b>verticale</b>, <b>perpendicolare</b> alla precedente, <b>parallela</b> a un'altra, oppure il punto cade a <b>metà</b> di una linea, <b>sulla curva</b> o sull'<b>origine</b>: il vincolo si aggiunge da solo.</li>
+ <li>Scegli uno o più elementi (<kbd>Maiusc</kbd>+clic) e il pannello propone i vincoli adatti: Parallele, Perpendicolari, Uguali, Tangenti, Concentrici, Punto medio, Fissa… e le misure: lunghezza, distanza, distanza orizzontale/verticale, angolo, diametro. Nei campi puoi scrivere anche un calcolo (<kbd>40/2+5</kbd>).</li>
+ <li>Le <b>quote arancioni</b> nella vista comandano la forma: clic per cambiarle, × per toglierle. Una misura tratteggiata si blocca con un clic.</li>
+ <li>I <b>simboli viola</b> (H, V, ⊥, ∥, =, T, ◎, ●) sono i vincoli: clic per sceglierne uno, <kbd>Canc</kbd> per toglierlo.</li>
+ <li>Colori: <b style="color:#4ade80">verde</b> = bloccato del tutto, <b style="color:#9ec2ff">azzurro</b> = ancora libero. Il pannello dice quanti gradi di libertà restano. Un vincolo in conflitto o già garantito dagli altri viene rifiutato.</li></ul>
+ <h3>5. Cronologia ed elementi</h3>
  <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare la distanza o eliminarlo. I passi dopo si ricalcolano.</li>
  <li><b>Elementi</b> elenca corpi e schizzi con l'occhio per nasconderli.</li></ul>
  <h3>Vista</h3>

@@ -11,7 +11,7 @@ window.__f3ok = true;
 /* ============ utilità ============ */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const r6 = v => Math.round(v * 1e6) / 1e6;
+const r6 = v => Math.round(v * 1e6) / 1e6 + 0;   // + 0: niente «-0»
 const fmt = v => (Math.round(v * 100) / 100).toLocaleString('it-IT', { maximumFractionDigits: 2 });
 const num = s => { const v = parseFloat(String(s ?? '').trim().replace(',', '.')); return isFinite(v) ? v : NaN; };
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);

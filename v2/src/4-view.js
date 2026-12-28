@@ -34,7 +34,7 @@ const LM = (color, w, extra = {}) => new LineMaterial({ color, linewidth: w, ...
 const MAT = {
   edge: LM(0x101215, 1.3), edgeSel: LM(0x4f8cff, 2.2),
   sk: LM(0x9ec2ff, 1.6), skSel: LM(0x4f8cff, 3), skHov: LM(0xd7e6ff, 2.4), skDraw: LM(0xffffff, 1.8, { depthTest: false }),
-  skDim: LM(0xf5b342, 1.2, { depthTest: false }),
+  skDim: LM(0xf5b342, 1.2, { depthTest: false }), skOk: LM(0x4ade80, 1.8),
   face: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   faceHov: new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   reg: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
@@ -101,9 +101,10 @@ function syncSketches() {
   for (const { f, P, ev } of visibleSketches()) {
     const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
     const hovC = S.hover?.k === 'crv' && S.hover.sk === f.id ? S.hover.c : null;
-    const groups = { n: [], s: [], h: [] };
-    for (const { id, p } of ev.polys) (selC.has(id) ? groups.s : id === hovC ? groups.h : groups.n).push(...polyLineArr(P, p));
+    const groups = { n: [], s: [], h: [], ok: [] }, cur = S.cur === f.id, di = cur && f.curves.length ? dofInfo(f) : null;
+    for (const { id, p } of ev.polys) (selC.has(id) ? groups.s : id === hovC ? groups.h : di?.detC.has(id) ? groups.ok : groups.n).push(...polyLineArr(P, p));
     if (groups.n.length) skGroup.add(segLines(groups.n, MAT.sk));
+    if (groups.ok.length) skGroup.add(segLines(groups.ok, MAT.skOk));
     if (groups.h.length) skGroup.add(segLines(groups.h, MAT.skHov));
     if (groups.s.length) skGroup.add(segLines(groups.s, MAT.skSel));
     /* aree: leggera tinta per farle riconoscere, blu se scelte */
@@ -112,11 +113,16 @@ function syncSketches() {
     for (const r of ev.regions) skGroup.add(regionMesh(P, r, sel.includes(r) ? MAT.reg : r === hov ? MAT.regHov : MAT.regIdle));
     /* punti: solo per lo schizzo su cui si lavora */
     if (S.cur === f.id) {
-      const arr = []; for (const pid in f.pts) { const w = toW(P, ...f.pts[pid]).addScaledVector(A3(P.n), 0.03); arr.push(w.x, w.y, w.z); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      const arr = [], arrOk = []; for (const pid in f.pts) { const w = toW(P, ...f.pts[pid]).addScaledVector(A3(P.n), 0.03); (di?.detP.has(pid) ? arrOk : arr).push(w.x, w.y, w.z); }
       const selP = S.sel.filter(s => s.k === 'pt' && s.sk === f.id).map(s => s.p);
-      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f0ff, size: 7, sizeAttenuation: false, depthTest: false }));
-      pts.renderOrder = 5; skGroup.add(pts);
+      for (const [a, col] of [[arr, 0xe8f0ff], [arrOk, 0x4ade80]]) {
+        if (!a.length) continue; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: col, size: 7, sizeAttenuation: false, depthTest: false })); pts.renderOrder = 5; skGroup.add(pts);
+      }
+      /* origine dello schizzo e linee delle quote */
+      { const o = toW(P, 0, 0), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.toArray(), 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf5b342, size: 6, sizeAttenuation: false, depthTest: false })); m.renderOrder = 5; skGroup.add(m); }
+      const dl = []; for (const k of f.cons) if (isDim(k)) { const G = dimGeom(f, k); if (G) for (const [a, b] of G.segs) dl.push(...polyLineArr(P, [a, b], 0.04)); }
+      if (dl.length) { const l = segLines(dl, MAT.skDim); l.renderOrder = 7; skGroup.add(l); }
       if (selP.length) { const a2 = selP.flatMap(p => f.pts[p] ? toW(P, ...f.pts[p]).toArray() : []); const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(a2, 3)); const sp = new THREE.Points(g2, new THREE.PointsMaterial({ color: 0x4f8cff, size: 11, sizeAttenuation: false, depthTest: false })); sp.renderOrder = 6; skGroup.add(sp); }
     }
   }

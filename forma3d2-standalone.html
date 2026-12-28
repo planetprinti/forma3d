@@ -79,6 +79,15 @@ h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px;text-tra
 .dim.fix{border:1.5px solid var(--warn);color:#ffd28a}
 .dimedit{width:76px;border:2px solid var(--acc);font-size:13px;outline:none}
 #arwLbl{position:absolute;left:0;top:0;z-index:4;pointer-events:none;background:var(--acc);color:#fff;font:600 12.5px/1 Inter;padding:5px 7px;border-radius:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#infLbl{position:absolute;left:0;top:0;z-index:4;pointer-events:none;background:#7c3aed;color:#fff;font:600 11.5px/1 Inter;padding:4px 6px;border-radius:6px;white-space:nowrap}
+.cg{position:absolute;left:0;top:0;pointer-events:auto;background:#2b2440;color:#d6c8ff;border:1px solid #7c5cd6;font:700 10.5px/1 Inter;min-width:17px;height:17px;padding:0 3px;border-radius:5px;display:grid;place-items:center;cursor:pointer}
+.cg.on,.cg:hover{background:#7c3aed;color:#fff;border-color:#c4b5fd}
+.dim .x{margin-left:5px;color:#ff8a8a;font-weight:700;cursor:pointer;display:none}.dim.fix:hover .x{display:inline}
+.dim.drv{border-style:dashed;color:#9aa4b2}
+.dof{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;background:#14161a;margin:6px 0;font-size:12.5px}
+.dof b{width:10px;height:10px;border-radius:50%;background:#9ec2ff;flex:none}.dof.ok b{background:#4ade80}.dof.bad b{background:#ef4444}
+.conl{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.conl span{display:inline-flex;align-items:center;gap:4px;background:#2b2440;border:1px solid #7c5cd6;color:#d6c8ff;border-radius:6px;padding:3px 6px;font-size:12px}
+.conl span button{background:none;border:0;color:#ff8a8a;font-weight:700;cursor:pointer;padding:0 2px}
 #dimIn{position:absolute;z-index:5;width:110px;height:30px;border:2px solid var(--acc);border-radius:8px;background:#14161a;padding:0 8px;font:600 13px Inter;font-variant-numeric:tabular-nums;pointer-events:auto}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#2b3039;border:1px solid var(--line);padding:9px 14px;border-radius:10px;z-index:9;box-shadow:0 6px 20px #0007;max-width:90%}
 #loading{position:absolute;inset:0;display:grid;place-items:center;background:#15171bcc;z-index:8;font-weight:600}
@@ -148,6 +157,7 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
   <div class="float" id="ctx"></div>
   <div id="dims"></div>
   <div id="arwLbl" hidden></div>
+  <div id="infLbl" hidden></div>
   <input id="dimIn" hidden aria-label="Misura">
   <div id="toast" hidden></div>
   <div id="loading">Carico il motore geometrico…</div>
@@ -169,8 +179,14 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <h3>3. Selezione</h3>
  <ul><li>Clic = faccia, profilo o linea. <b>Doppio clic</b> su un corpo = tutto il corpo (poi lo sposti o lo ruoti col gizmo, <kbd>G</kbd> cambia modalità).</li>
  <li><kbd>Maiusc</kbd>+clic aggiunge alla selezione. Il pannello a destra mostra solo gli strumenti utili per ciò che hai scelto.</li>
- <li>Con uno schizzo scelto puoi trascinare punti e linee: rettangoli restano rettangoli, le misure bloccate (riquadro arancione) restano fisse. Clicca una quota per cambiarla.</li></ul>
- <h3>4. Cronologia ed elementi</h3>
+ <li>Con uno schizzo scelto puoi trascinare punti e linee: si muove solo ciò che i vincoli lasciano libero.</li></ul>
+ <h3>4. Vincoli e quote</h3>
+ <ul><li>Mentre disegni compare un'etichetta viola quando la linea è <b>orizzontale</b>, <b>verticale</b>, <b>perpendicolare</b> alla precedente, <b>parallela</b> a un'altra, oppure il punto cade a <b>metà</b> di una linea, <b>sulla curva</b> o sull'<b>origine</b>: il vincolo si aggiunge da solo.</li>
+ <li>Scegli uno o più elementi (<kbd>Maiusc</kbd>+clic) e il pannello propone i vincoli adatti: Parallele, Perpendicolari, Uguali, Tangenti, Concentrici, Punto medio, Fissa… e le misure: lunghezza, distanza, distanza orizzontale/verticale, angolo, diametro. Nei campi puoi scrivere anche un calcolo (<kbd>40/2+5</kbd>).</li>
+ <li>Le <b>quote arancioni</b> nella vista comandano la forma: clic per cambiarle, × per toglierle. Una misura tratteggiata si blocca con un clic.</li>
+ <li>I <b>simboli viola</b> (H, V, ⊥, ∥, =, T, ◎, ●) sono i vincoli: clic per sceglierne uno, <kbd>Canc</kbd> per toglierlo.</li>
+ <li>Colori: <b style="color:#4ade80">verde</b> = bloccato del tutto, <b style="color:#9ec2ff">azzurro</b> = ancora libero. Il pannello dice quanti gradi di libertà restano. Un vincolo in conflitto o già garantito dagli altri viene rifiutato.</li></ul>
+ <h3>5. Cronologia ed elementi</h3>
  <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare la distanza o eliminarlo. I passi dopo si ricalcolano.</li>
  <li><b>Elementi</b> elenca corpi e schizzi con l'occhio per nasconderli.</li></ul>
  <h3>Vista</h3>
@@ -201,7 +217,7 @@ window.__f3ok = true;
 /* ============ utilità ============ */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const r6 = v => Math.round(v * 1e6) / 1e6;
+const r6 = v => Math.round(v * 1e6) / 1e6 + 0;   // + 0: niente «-0»
 const fmt = v => (Math.round(v * 100) / 100).toLocaleString('it-IT', { maximumFractionDigits: 2 });
 const num = s => { const v = parseFloat(String(s ?? '').trim().replace(',', '.')); return isFinite(v) ? v : NaN; };
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -241,8 +257,8 @@ function newBodyProps(id) {
 
 /* ============ schizzo: curve, aree chiuse automatiche, vincoli ============
    Schizzo = { id, type:'sketch', name, plane:{o,u,v,n}, attach?:{body,n,pt}, pts:{pid:[x,y]}, curves:[…], cons:[…] }
-   curve: {id,t:'line',a,b} | {id,t:'circle',o,r} | {id,t:'arc',a,b,k} (k = bulge = tan(angolo/4), positivo = antiorario da a a b)
-   vincoli: {t:'h'|'v', c} (linea orizzontale/verticale), {t:'len', c, v}, {t:'rad', c, v} */
+   curve: {id,t:'line',a,b} | {id,t:'circle',o,r} | {id,t:'arc',o,a,b} (centro o, antiorario da a a b)
+   vincoli e quote: vedi 2b-cons.js. arcInfo/bulge3 servono solo a disegnare l'arco per 3 punti e a convertire i vecchi archi. */
 const circN = r => Math.max(40, Math.min(128, Math.ceil(TAU * Math.abs(r) / 0.8)));
 function arcInfo(a, b, k) {
   const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
@@ -263,11 +279,16 @@ function bulge3(a, b, p) {
   const ccw = m(B - A), th = m(P - A) < ccw ? ccw : ccw - TAU;
   return Math.tan(th / 4);
 }
-function arcSetR(sk, c, r) {
-  const a = sk.pts[c.a], b = sk.pts[c.b], d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(r > d / 2 + 1e-9)) r = d / 2 + 1e-6;
-  const g = arcInfo(a, b, c.k); let th = 2 * Math.asin(Math.min(1, d / (2 * r)));
-  if (g && Math.abs(g.th) > Math.PI) th = TAU - th;
-  c.k = Math.tan(th / 4) * (c.k < 0 ? -1 : 1);
+/* arco per 3 clic (inizio, fine, punto di passaggio) → centro e verso antiorario */
+function arcFrom3(a, b, p) {
+  const k = bulge3(a, b, p), g = arcInfo(a, b, k); if (!g) return null;
+  return { o: g.c, a: k > 0 ? a : b, b: k > 0 ? b : a, r: g.r, swap: k < 0 };
+}
+function arcGeo(sk, c) {
+  const o = sk.pts[c.o], a = sk.pts[c.a], b = sk.pts[c.b]; if (!o || !a || !b) return null;
+  const r = Math.hypot(a[0] - o[0], a[1] - o[1]); if (r < 1e-9) return null;
+  const a0 = Math.atan2(a[1] - o[1], a[0] - o[0]); let th = ((Math.atan2(b[1] - o[1], b[0] - o[0]) - a0) % TAU + TAU) % TAU; if (th < 1e-9) th = TAU;
+  return { c: o, r, a0, th };
 }
 function curvePoly(sk, c) {
   const P = id => sk.pts[id];
@@ -278,7 +299,7 @@ function curvePoly(sk, c) {
     out.push(out[0]); return out;
   }
   if (c.t === 'arc') {
-    const a = P(c.a), b = P(c.b); if (!a || !b) return null; const g = arcInfo(a, b, c.k); if (!g) return [a, b];
+    const a = P(c.a), b = P(c.b); if (!a || !b) return null; const g = arcGeo(sk, c); if (!g) return [a, b];
     const n = Math.max(2, Math.ceil(Math.abs(g.th) / TAU * circN(g.r))), out = [a];
     for (let i = 1; i < n; i++) { const t = g.a0 + g.th * i / n; out.push([g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]); }
     out.push(b); return out;
@@ -395,41 +416,324 @@ function computeRegions(sk) {
 }
 function findRegion(ev, p) { let best = null; for (const r of ev.regions) if (inRegion(r, p) && (!best || r.area < best.area)) best = r; return best; }
 
-/* Vincoli: proiezioni ripetute (i punti in `pinned` restano fermi). Le coincidenze sono punti condivisi. */
-function solve(sk, pinned = new Set()) {
-  const P = sk.pts, C = new Map(sk.curves.map(c => [c.id, c]));
-  sk.cons = sk.cons.filter(k => C.has(k.c));
-  for (const k of sk.cons) if (k.t === 'rad') { const c = C.get(k.c); if (c.t === 'circle') c.r = k.v; else if (c.t === 'arc') arcSetR(sk, c, k.v); }
-  for (let it = 0; it < 200; it++) {
-    let err = 0;
-    for (const k of sk.cons) {
-      if (k.t === 'rad') continue; const c = C.get(k.c); if (c.t !== 'line') continue;
-      const a = P[c.a], b = P[c.b]; if (!a || !b) continue;
-      const wa = pinned.has(c.a) ? 0 : 1, wb = pinned.has(c.b) ? 0 : 1, w = wa + wb; if (!w) continue;
-      if (k.t === 'h' || k.t === 'v') { const i = k.t === 'h' ? 1 : 0, d = b[i] - a[i]; err = Math.max(err, Math.abs(d)); a[i] += d * wa / w; b[i] -= d * wb / w; }
-      else if (k.t === 'len') {
-        let dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1e-9) { dx = 1; dy = 0; L = 1e-9; }
-        const e = L - k.v; err = Math.max(err, Math.abs(e)); const ux = dx / L, uy = dy / L;
-        a[0] += ux * e * wa / w; a[1] += uy * e * wa / w; b[0] -= ux * e * wb / w; b[1] -= uy * e * wb / w;
-      }
-    }
-    if (err < 1e-8) break;
-  }
-  for (const id in P) P[id] = [r6(P[id][0]), r6(P[id][1])];
-}
 /* misura attuale di una curva (lunghezza, raggio) */
 function curveMeasure(sk, c) {
   if (c.t === 'line') { const a = sk.pts[c.a], b = sk.pts[c.b]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }
   if (c.t === 'circle') return c.r;
-  if (c.t === 'arc') { const g = arcInfo(sk.pts[c.a], sk.pts[c.b], c.k); return g ? g.r : 0; }
+  if (c.t === 'arc') { const g = arcGeo(sk, c); return g ? g.r : 0; }
   return 0;
 }
 function skRemoveCurves(sk, ids) {
-  const del = new Set(ids); sk.curves = sk.curves.filter(c => !del.has(c.id)); sk.cons = sk.cons.filter(k => !del.has(k.c));
+  const del = new Set(ids); sk.curves = sk.curves.filter(c => !del.has(c.id));
   const used = new Set(); for (const c of sk.curves) for (const k of ['a', 'b', 'o']) if (c[k]) used.add(c[k]);
   for (const p in sk.pts) if (!used.has(p)) delete sk.pts[p];
+  sk.cons = sk.cons.filter(k => !del.has(k.c) && !del.has(k.d) && [k.p, k.q].every(p => p === undefined || p === 'O' || sk.pts[p]));
 }
 const curvesOfPoint = (sk, pid) => sk.curves.filter(c => c.a === pid || c.b === pid || c.o === pid);
+
+/* ============ vincoli e quote dello schizzo (Fase 2) ============
+   Ogni vincolo ha un id e un tipo t. Riferimenti: c, d = curve; p, q = punti ('O' = origine dello schizzo, fissa).
+   Geometrici: h, v (linea c), hp, vp (punti p,q allineati), coi (p=q), perp, par, eq (c,d), tan (c,d, s = lato),
+     conc (c,d cerchi/archi), on (p sulla curva c), mid (p a metà della linea c), fix (p fermo in v:[x,y]).
+   Quote (val = v): len (linea c), dist (p,q), hdist / vdist (p,q, s = verso), rad (c; dia:1 = mostra il diametro),
+     ang (c,d in gradi, s = verso), pld (p dalla linea c, s = lato). lo = posizione dell'etichetta (solo grafica).
+   Un arco {o,a,b} va in senso antiorario da a a b attorno al centro o: |o-a| = |o-b| è un vincolo implicito. */
+const CDEF = {
+  h: ['Orizzontale', 'H'], v: ['Verticale', 'V'], hp: ['Allineati in orizzontale', 'H'], vp: ['Allineati in verticale', 'V'],
+  coi: ['Coincidenti', '●'], perp: ['Perpendicolari', '⊥'], par: ['Parallele', '∥'], eq: ['Uguali', '='], tan: ['Tangenti', 'T'],
+  conc: ['Concentrici', '◎'], on: ['Sulla curva', '∈'], mid: ['Punto medio', 'M'], fix: ['Fisso', '⚓'],
+  len: ['Lunghezza'], dist: ['Distanza'], hdist: ['Distanza orizzontale'], vdist: ['Distanza verticale'], rad: ['Raggio'], ang: ['Angolo'], pld: ['Distanza dalla linea']
+};
+const DIMT = new Set(['len', 'dist', 'hdist', 'vdist', 'rad', 'ang', 'pld']);
+const isDim = k => DIMT.has(k.t);
+
+/* espressioni nei campi: 40/2+3, (10+5)*2, virgola decimale */
+function evalExpr(s) {
+  const src = String(s ?? '').trim().replace(/,/g, '.').replace(/[×]/g, '*').replace(/\s+/g, ''); let i = 0;
+  const peek = () => src[i], eat = c => src[i] === c ? (i++, true) : false;
+  const atom = () => { if (eat('(')) { const v = add(); if (!eat(')')) throw 0; return v; } if (eat('-')) return -atom(); if (eat('+')) return atom(); const m = /^\d*\.?\d+(e[+-]?\d+)?|^\d+\./i.exec(src.slice(i)); if (!m) throw 0; i += m[0].length; return parseFloat(m[0]); };
+  const mul = () => { let v = atom(); for (;;) { if (eat('*')) v *= atom(); else if (eat('/')) v /= atom(); else return v; } };
+  const add = () => { let v = mul(); for (;;) { if (eat('+')) v += mul(); else if (eat('-')) v -= mul(); else return v; } };
+  try { const v = add(); return i === src.length && isFinite(v) ? v : NaN; } catch { return NaN; }
+}
+
+/* vecchi archi {a,b,k} → {o,a,b}; id ai vincoli */
+function migrateSketch(f) {
+  if (f.type !== 'sketch') return f;
+  for (const c of f.curves) if (c.t === 'arc' && c.o === undefined) {
+    const g = arcInfo(f.pts[c.a], f.pts[c.b], c.k || 0);
+    if (!g) { c.t = 'line'; delete c.k; continue; }
+    const o = nid('p'); f.pts[o] = g.c.map(r6); c.o = o; if (c.k < 0) [c.a, c.b] = [c.b, c.a]; delete c.k;
+  }
+  for (const k of f.cons) if (!k.id) k.id = nid('k');
+  return f;
+}
+const newCon = (t, o) => ({ id: nid('k'), t, ...o });
+
+/* ---- sistema: variabili = coordinate dei punti non fissi + raggi dei cerchi ---- */
+function sysOf(sk) {
+  const fixed = new Map([['O', [0, 0]]]);
+  for (const k of sk.cons) if (k.t === 'fix' && sk.pts[k.p]) fixed.set(k.p, k.v);
+  const pi = new Map(), ri = new Map(), X = [], vars = [];
+  for (const pid in sk.pts) { if (fixed.has(pid)) continue; pi.set(pid, X.length); X.push(sk.pts[pid][0], sk.pts[pid][1]); vars.push({ p: pid, i: 0 }, { p: pid, i: 1 }); }
+  for (const c of sk.curves) if (c.t === 'circle') { ri.set(c.id, X.length); X.push(c.r); vars.push({ r: c.id }); }
+  const C = new Map(sk.curves.map(c => [c.id, c]));
+  const eqs = sk.cons.filter(k => k.t !== 'fix' && consValid(sk, k, C));
+  for (const c of sk.curves) if (c.t === 'arc') eqs.push({ t: 'arcR', c: c.id });
+  return { fixed, pi, ri, X, vars, C, eqs };
+}
+function consValid(sk, k, C) {
+  for (const f of ['c', 'd']) if (k[f] !== undefined && !C.has(k[f])) return false;
+  for (const f of ['p', 'q']) if (k[f] !== undefined && k[f] !== 'O' && !sk.pts[k[f]]) return false;
+  return true;
+}
+/* residui di un'equazione; acc legge le variabili (e registra quali usa) */
+function residual(k, sys, X, trace) {
+  const P = id => { if (sys.fixed.has(id)) return sys.fixed.get(id); const i = sys.pi.get(id); if (i === undefined) return [0, 0]; if (trace) trace.add(i).add(i + 1); return [X[i], X[i + 1]]; };
+  const C = id => sys.C.get(id);
+  const R = c => { if (c.t === 'circle') { const i = sys.ri.get(c.id); if (trace) trace.add(i); return X[i]; } const o = P(c.o), a = P(c.a); return Math.hypot(a[0] - o[0], a[1] - o[1]); };
+  const L = c => { const a = P(c.a), b = P(c.b); return [a, b, b[0] - a[0], b[1] - a[1]]; };
+  const D = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const sd = (p, c) => { const [a, , dx, dy] = L(c), l = Math.hypot(dx, dy) || 1e-12; return (dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / l; };
+  const c = k.c !== undefined ? C(k.c) : null, d = k.d !== undefined ? C(k.d) : null;
+  switch (k.t) {
+    case 'arcR': { const o = P(c.o); return [D(o, P(c.a)) - D(o, P(c.b))]; }
+    case 'h': { const [a, b] = L(c); return [b[1] - a[1]]; }
+    case 'v': { const [a, b] = L(c); return [b[0] - a[0]]; }
+    case 'hp': return [P(k.q)[1] - P(k.p)[1]];
+    case 'vp': return [P(k.q)[0] - P(k.p)[0]];
+    case 'coi': { const p = P(k.p), q = P(k.q); return [q[0] - p[0], q[1] - p[1]]; }
+    case 'len': { const [a, b] = L(c); return [D(a, b) - k.v]; }
+    case 'dist': return [D(P(k.p), P(k.q)) - k.v];
+    case 'hdist': return [(P(k.q)[0] - P(k.p)[0]) - k.s * k.v];
+    case 'vdist': return [(P(k.q)[1] - P(k.p)[1]) - k.s * k.v];
+    case 'rad': return [R(c) - k.v];
+    case 'par': case 'perp': case 'ang': {
+      const [, , x1, y1] = L(c), [, , x2, y2] = L(d), l = (Math.hypot(x1, y1) * Math.hypot(x2, y2)) || 1e-12;
+      const cr = (x1 * y2 - y1 * x2) / l, dt = (x1 * x2 + y1 * y2) / l;
+      if (k.t === 'par') return [cr]; if (k.t === 'perp') return [dt];
+      let e = Math.atan2(cr, dt) - k.s * k.v * D2R; e = Math.atan2(Math.sin(e), Math.cos(e)); return [e];
+    }
+    case 'eq': return c.t === 'line' && d.t === 'line' ? [D(...L(c).slice(0, 2)) - D(...L(d).slice(0, 2))] : [R(c) - R(d)];
+    case 'tan': {
+      if (c.t === 'line') return [k.s * sd(P(d.o), c) - R(d)];
+      if (d.t === 'line') return [k.s * sd(P(c.o), d) - R(c)];
+      const dd = D(P(c.o), P(d.o)); return [k.s > 0 ? dd - (R(c) + R(d)) : dd - Math.abs(R(c) - R(d))];
+    }
+    case 'conc': { const a = P(c.o), b = P(d.o); return [b[0] - a[0], b[1] - a[1]]; }
+    case 'on': { const p = P(k.p); return c.t === 'line' ? [sd(p, c)] : [D(p, P(c.o)) - R(c)]; }
+    case 'mid': { const p = P(k.p), [a, b] = L(c); return [p[0] - (a[0] + b[0]) / 2, p[1] - (a[1] + b[1]) / 2]; }
+    case 'pld': return [sd(P(k.p), c) - k.s * k.v];
+  }
+  return [];
+}
+/* matrice jacobiana (differenze finite solo sulle variabili toccate) */
+function jacobian(sys, X, eqs) {
+  const rows = [], F = [];
+  for (const k of eqs) {
+    const tr = new Set(), r0 = residual(k, sys, X, tr);
+    const J = r0.map(() => new Map());
+    for (const i of tr) { const h = 1e-7 * Math.max(1, Math.abs(X[i])), xi = X[i]; X[i] = xi + h; const r1 = residual(k, sys, X); X[i] = xi; r1.forEach((v, j) => { const g = (v - r0[j]) / h; if (Math.abs(g) > 1e-12) J[j].set(i, g); }); }
+    r0.forEach((v, j) => { F.push(v); rows.push(J[j]); });
+  }
+  return { rows, F };
+}
+const norm2 = F => Math.sqrt(F.reduce((s, v) => s + v * v, 0));
+/* risolve A y = b (A m×m densa, eliminazione con pivot) */
+function linSolve(A, b) {
+  const m = b.length;
+  for (let c = 0; c < m; c++) {
+    let p = c; for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-14) continue;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = c + 1; r < m; r++) { const f = A[r][c] / A[c][c]; if (!f) continue; for (let k = c; k < m; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
+  }
+  const y = new Array(m).fill(0);
+  for (let c = m - 1; c >= 0; c--) { if (Math.abs(A[c][c]) < 1e-14) continue; let s = b[c]; for (let k = c + 1; k < m; k++) s -= A[c][k] * y[k]; y[c] = s / A[c][c]; }
+  return y;
+}
+/* passo di minima norma pesata: dX = -W Jᵀ (J W Jᵀ + λI)⁻¹ F (i punti con peso basso si muovono poco) */
+function gnSolve(sys, X, eqs, W, iters = 60) {
+  let { rows, F } = jacobian(sys, X, eqs), e = norm2(F);
+  for (let it = 0; it < iters && e > 1e-10; it++) {
+    const m = F.length, A = Array.from({ length: m }, () => new Array(m).fill(0));
+    for (let r = 0; r < m; r++) for (let s = r; s < m; s++) { let v = 0; const a = rows[r], b = rows[s]; const [sm, lg] = a.size < b.size ? [a, b] : [b, a]; for (const [i, g] of sm) { const h = lg.get(i); if (h !== undefined) v += g * h * W[i]; } A[r][s] = A[s][r] = v; }
+    for (let r = 0; r < m; r++) A[r][r] += 1e-10 + 1e-9 * A[r][r];
+    const y = linSolve(A, F.slice()), dX = new Array(X.length).fill(0);
+    rows.forEach((row, r) => { for (const [i, g] of row) dX[i] -= W[i] * g * y[r]; });
+    let t = 1, ok = false;
+    for (let ls = 0; ls < 12; ls++) {
+      const X2 = X.map((v, i) => v + t * dX[i]); const J2 = jacobian(sys, X2, eqs), e2 = norm2(J2.F);
+      if (e2 < e || e2 < 1e-10) { for (let i = 0; i < X.length; i++) X[i] = X2[i]; rows = J2.rows; F = J2.F; e = e2; ok = true; break; }
+      t /= 2;
+    }
+    if (!ok) break;
+  }
+  return e;
+}
+/* opts.keep = punti (o id dei cerchi, per il raggio) che si muovono il meno possibile; risolve partendo dallo stato attuale */
+function solveSketch(sk, opts = {}) {
+  const sys = sysOf(sk), keep = opts.keep || new Set(), kept = v => v.p ? keep.has(v.p) : keep.has(v.r);
+  /* prima i punti da tenere restano fermi del tutto; se così non si risolve, possono muoversi un poco */
+  let X = sys.X.slice(), e = gnSolve(sys, X, sys.eqs, sys.vars.map(v => kept(v) ? 0 : 1));
+  if (e > 1e-6 && keep.size) { X = sys.X.slice(); e = gnSolve(sys, X, sys.eqs, sys.vars.map(v => kept(v) ? 1e-4 : 1)); }
+  if (e > 1e-6) return { ok: false, err: e };
+  for (const [pid, i] of sys.pi) sk.pts[pid] = [r6(X[i]), r6(X[i + 1])];
+  for (const c of sk.curves) if (c.t === 'circle' && sys.ri.has(c.id)) c.r = r6(Math.max(1e-4, X[sys.ri.get(c.id)]));
+  for (const k of sk.cons) if (k.t === 'fix' && sk.pts[k.p]) sk.pts[k.p] = k.v.slice();
+  return { ok: true, err: e };
+}
+/* rango della jacobiana e variabili ancora libere (spazio nullo) */
+function rrefInfo(rows, n) {
+  const M = rows.map(r => { const a = new Array(n).fill(0); for (const [i, g] of r) a[i] = g; return a; });
+  const piv = []; let r = 0;
+  for (let c = 0; c < n && r < M.length; c++) {
+    let p = r; for (let i = r + 1; i < M.length; i++) if (Math.abs(M[i][c]) > Math.abs(M[p][c])) p = i;
+    if (Math.abs(M[p][c]) < 1e-8) continue;
+    [M[r], M[p]] = [M[p], M[r]]; const d = M[r][c]; for (let k = c; k < n; k++) M[r][k] /= d;
+    for (let i = 0; i < M.length; i++) if (i !== r && Math.abs(M[i][c]) > 0) { const f = M[i][c]; for (let k = c; k < n; k++) M[i][k] -= f * M[r][k]; }
+    piv.push(c); r++;
+  }
+  const isPiv = new Set(piv), free = [];
+  for (let c = 0; c < n; c++) if (!isPiv.has(c)) free.push(c);
+  /* variabile determinata = nessun vettore dello spazio nullo la muove */
+  const det = new Array(n).fill(true);
+  for (const f of free) { det[f] = false; piv.forEach((c, row) => { if (Math.abs(M[row][f]) > 1e-7) det[c] = false; }); }
+  return { rank: piv.length, det };
+}
+/* stato di definizione dello schizzo (cache): punti e curve verdi se bloccati */
+const DOFC = new Map();
+function dofInfo(sk) {
+  const key = JSON.stringify([sk.pts, sk.curves, sk.cons.map(k => ({ ...k, lo: 0 }))]);
+  let r = DOFC.get(key); if (r) return r;
+  const sys = sysOf(sk), { rows, F } = jacobian(sys, sys.X.slice(), sys.eqs), info = rrefInfo(rows, sys.X.length);
+  const detP = new Set([...sys.fixed.keys()]), detR = new Set();
+  for (const [pid, i] of sys.pi) if (info.det[i] && info.det[i + 1]) detP.add(pid);
+  for (const [cid, i] of sys.ri) if (info.det[i]) detR.add(cid);
+  const crvOk = c => c.t === 'line' ? detP.has(c.a) && detP.has(c.b) : c.t === 'circle' ? detP.has(c.o) && detR.has(c.id) : detP.has(c.o) && detP.has(c.a) && detP.has(c.b);
+  const detC = new Set(sk.curves.filter(crvOk).map(c => c.id));
+  r = { dof: sys.X.length - info.rank, detP, detC, bad: norm2(F) > 1e-5, rank: info.rank };
+  if (DOFC.size > 200) DOFC.delete(DOFC.keys().next().value);
+  DOFC.set(key, r); return r;
+}
+const rankOf = sk => { const sys = sysOf(sk); return rrefInfo(jacobian(sys, sys.X.slice(), sys.eqs).rows, sys.X.length).rank; };
+/* aggiunge un vincolo: rifiutato se è già implicito o se va in conflitto (lo schizzo resta com'era) */
+function addConstraint(f, k, keep) {
+  const snap = JSON.stringify({ pts: f.pts, curves: f.curves, cons: f.cons }), back = () => Object.assign(f, JSON.parse(snap));
+  const r0 = rankOf(f);
+  if (k.t === 'fix') { f.cons = f.cons.filter(x => !(x.t === 'fix' && x.p === k.p)); f.cons.push(k); if (rankOf(f) < 0) back(); return null; }
+  f.cons.push(k);
+  const s = solveSketch(f, { keep });
+  if (!s.ok) { back(); return 'Questo vincolo va in conflitto con quelli che ci sono già'; }
+  if (rankOf(f) <= r0) { back(); return 'Questo vincolo è già garantito dagli altri'; }
+  return null;
+}
+/* cambia il valore di una quota; se è impossibile torna indietro */
+function setDimValue(f, k, v) {
+  const snap = JSON.stringify({ pts: f.pts, curves: f.curves, cons: f.cons }), old = k.v;
+  k.v = v; const keep = new Set(dimKeep(f, k));
+  const s = solveSketch(f, { keep });
+  if (!s.ok) { Object.assign(f, JSON.parse(snap)); return 'Misura impossibile con i vincoli attuali'; }
+  return null;
+}
+/* quando cambia una quota resta fermo il primo punto (come in un CAD, la linea si allunga dalla fine) */
+function dimKeep(f, k) {
+  const c = k.c !== undefined && f.curves.find(x => x.id === k.c);
+  if (k.t === 'len' && c) return [c.a];
+  if ((k.t === 'dist' || k.t === 'hdist' || k.t === 'vdist') && k.p !== 'O') return [k.p];
+  if (k.t === 'rad' && c) return [c.o];
+  if (k.t === 'ang' && c) return [c.a, c.b];
+  if (k.t === 'pld' && c) return [c.a, c.b];
+  return [];
+}
+/* misura attuale di una quota */
+function dimMeasure(f, k) {
+  const sys = sysOf(f), r = residual({ ...k, v: 0 }, sys, sys.X);
+  if (k.t === 'hdist' || k.t === 'vdist' || k.t === 'pld' || k.t === 'ang') { const raw = k.t === 'ang' ? r[0] / D2R : r[0]; return { v: Math.abs(raw), s: raw < 0 ? -1 : 1 }; }
+  return { v: r[0], s: 1 };
+}
+/* unisce il punto drop nel punto keep (coincidenza) */
+function mergePoints(f, keep, drop) {
+  if (keep === drop || !f.pts[drop]) return;
+  for (const c of f.curves) for (const key of ['a', 'b', 'o']) if (c[key] === drop) c[key] = keep;
+  for (const k of f.cons) for (const key of ['p', 'q']) if (k[key] === drop) k[key] = keep;
+  delete f.pts[drop];
+  f.curves = f.curves.filter(c => !(c.t === 'line' && c.a === c.b));
+  f.cons = f.cons.filter(k => !(k.p !== undefined && k.p === k.q) && !(k.t === 'mid' && f.curves.find(c => c.id === k.c && (c.a === k.p || c.b === k.p))));
+}
+
+/* ---- disegno di quote e simboli (coordinate dello schizzo) ---- */
+const ptOf = (f, id) => id === 'O' ? [0, 0] : f.pts[id];
+function skCenter(f) { const b = bbOf(Object.values(f.pts).concat([[0, 0]])); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, Math.max(b[2] - b[0], b[3] - b[1], 10)]; }
+function curveMid(f, c) {
+  if (c.t === 'line') { const a = f.pts[c.a], b = f.pts[c.b]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+  if (c.t === 'circle') { const o = f.pts[c.o]; return [o[0] - c.r * 0.7071, o[1] + c.r * 0.7071]; }
+  const g = arcGeo(f, c); if (!g) return f.pts[c.a]; const t = g.a0 + g.th / 2; return [g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)];
+}
+/* quota tra due punti allineata (len, dist) con linee di richiamo; off = distanza dal tratto, verso l'esterno dello schizzo */
+function alignedDim(a, b, ctr, off) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-9; let n = [-dy / l, dx / l];
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if ((m[0] - ctr[0]) * n[0] + (m[1] - ctr[1]) * n[1] < 0) n = [-n[0], -n[1]];
+  const A = [a[0] + n[0] * off, a[1] + n[1] * off], B = [b[0] + n[0] * off, b[1] + n[1] * off];
+  return { at: [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], segs: [[a, A], [b, B], [A, B]], dir: n };
+}
+function dimGeom(f, k) {
+  const C = id => f.curves.find(c => c.id === id), [cx, cy, size] = skCenter(f), ctr = [cx, cy], off = k.lo ?? Math.max(1.5, size * 0.08);
+  if (k.t === 'len') { const c = C(k.c); return c && alignedDim(f.pts[c.a], f.pts[c.b], ctr, off); }
+  const p = k.p !== undefined && ptOf(f, k.p), q = k.q !== undefined && ptOf(f, k.q);
+  if (k.t === 'dist') return p && q && alignedDim(p, q, ctr, off);
+  if (k.t === 'hdist' || k.t === 'vdist') {
+    if (!p || !q) return null; const i = k.t === 'hdist' ? 1 : 0, j = 1 - i;
+    const top = (p[i] + q[i]) / 2 >= ctr[i], lev = top ? Math.max(p[i], q[i]) + off : Math.min(p[i], q[i]) - off;
+    const P2 = (x, y) => i === 1 ? [x, y] : [y, x];
+    const A = P2(p[j], lev), B = P2(q[j], lev);
+    return { at: [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], segs: [[p, A], [q, B], [A, B]], dir: P2(0, top ? 1 : -1) };
+  }
+  if (k.t === 'rad') {
+    const c = C(k.c); if (!c) return null; const o = f.pts[c.o], r = curveMeasure(f, c);
+    let t = -Math.PI / 4; if (c.t === 'arc') { const g = arcGeo(f, c); if (g) t = g.a0 + g.th / 2; }
+    const d = [Math.cos(t), Math.sin(t)], E = [o[0] + d[0] * r, o[1] + d[1] * r];
+    if (k.dia && c.t === 'circle') { const S0 = [o[0] - d[0] * r, o[1] - d[1] * r]; return { at: [o[0] + d[0] * r * 0.55, o[1] + d[1] * r * 0.55], segs: [[S0, E]] }; }
+    return { at: [o[0] + d[0] * r * 0.55, o[1] + d[1] * r * 0.55], segs: [[o, E]] };
+  }
+  if (k.t === 'pld') { const c = C(k.c); if (!c || !p) return null; const a = f.pts[c.a], b = f.pts[c.b], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1e-12, t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2, F = [a[0] + dx * t, a[1] + dy * t]; return { at: [(p[0] + F[0]) / 2, (p[1] + F[1]) / 2], segs: [[p, F]] }; }
+  if (k.t === 'ang') {
+    const c = C(k.c), d = C(k.d); if (!c || !d) return null;
+    const a1 = f.pts[c.a], b1 = f.pts[c.b], a2 = f.pts[d.a], b2 = f.pts[d.b];
+    const r1 = [b1[0] - a1[0], b1[1] - a1[1]], r2 = [b2[0] - a2[0], b2[1] - a2[1]], den = r1[0] * r2[1] - r1[1] * r2[0];
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((a2[0] - a1[0]) * r2[1] - (a2[1] - a1[1]) * r2[0]) / den, I = [a1[0] + r1[0] * t, a1[1] + r1[1] * t];
+    const toward = (a, b) => { const m = [(a[0] + b[0]) / 2 - I[0], (a[1] + b[1]) / 2 - I[1]], l = Math.hypot(...m); if (l > 1e-9) return [m[0] / l, m[1] / l]; const v = [b[0] - a[0], b[1] - a[1]], lv = Math.hypot(...v); return [v[0] / lv, v[1] / lv]; };
+    const u1 = toward(a1, b1), u2 = toward(a2, b2), R = Math.max(2, Math.min(Math.hypot(...r1), Math.hypot(...r2)) * 0.35);
+    let t0 = Math.atan2(u1[1], u1[0]), t1 = Math.atan2(u2[1], u2[0]), dt = ((t1 - t0) % TAU + TAU) % TAU; if (dt > Math.PI) { [t0, t1] = [t1, t0]; dt = TAU - dt; }
+    const segs = [], N = 16; let prev = [I[0] + R * Math.cos(t0), I[1] + R * Math.sin(t0)];
+    for (let i = 1; i <= N; i++) { const a = t0 + dt * i / N, cur = [I[0] + R * Math.cos(a), I[1] + R * Math.sin(a)]; segs.push([prev, cur]); prev = cur; }
+    const am = t0 + dt / 2; return { at: [I[0] + R * 1.3 * Math.cos(am), I[1] + R * 1.3 * Math.sin(am)], segs };
+  }
+  return null;
+}
+function dimText(f, k) {
+  if (k.t === 'rad') return k.dia ? '⌀' + fmt(2 * k.v) : 'R' + fmt(k.v);
+  if (k.t === 'ang') return fmt(k.v) + '°';
+  return fmt(k.v);
+}
+/* verso l'interno dello schizzo dal punto medio di una curva (lì vanno i simboli; le quote stanno fuori) */
+function inward(f, c) {
+  const m = curveMid(f, c), [cx, cy] = skCenter(f);
+  if (c.t !== 'line') { const o = f.pts[c.o], v = [o[0] - m[0], o[1] - m[1]], l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l]; }
+  const a = f.pts[c.a], b = f.pts[c.b], l = dist2(a, b) || 1; let n = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l];
+  if ((cx - m[0]) * n[0] + (cy - m[1]) * n[1] < 0) n = [-n[0], -n[1]]; return n;
+}
+/* simboli dei vincoli geometrici: [{id, at, txt}] (uno per curva o punto coinvolto) */
+function conGlyphs(f) {
+  const out = [], C = id => f.curves.find(c => c.id === id);
+  for (const k of f.cons) {
+    if (isDim(k) || !CDEF[k.t]) continue; const txt = CDEF[k.t][1];
+    if (k.c !== undefined && !['on', 'mid', 'pld'].includes(k.t)) { for (const id of [k.c, k.d]) { const c = id !== undefined && C(id); if (c) out.push({ id: k.id, at: curveMid(f, c), txt, dir: inward(f, c) }); } }
+    else if (k.p !== undefined) { const p = ptOf(f, k.p); if (p) out.push({ id: k.id, at: p, txt, pt: true }); }
+  }
+  return out;
+}
 
 /* ============ piani ============ */
 const planeMat = P => new THREE.Matrix4().makeBasis(A3(P.u), A3(P.v), A3(P.n)).setPosition(A3(P.o));
@@ -703,7 +1007,7 @@ const LM = (color, w, extra = {}) => new LineMaterial({ color, linewidth: w, ...
 const MAT = {
   edge: LM(0x101215, 1.3), edgeSel: LM(0x4f8cff, 2.2),
   sk: LM(0x9ec2ff, 1.6), skSel: LM(0x4f8cff, 3), skHov: LM(0xd7e6ff, 2.4), skDraw: LM(0xffffff, 1.8, { depthTest: false }),
-  skDim: LM(0xf5b342, 1.2, { depthTest: false }),
+  skDim: LM(0xf5b342, 1.2, { depthTest: false }), skOk: LM(0x4ade80, 1.8),
   face: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   faceHov: new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   reg: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
@@ -770,9 +1074,10 @@ function syncSketches() {
   for (const { f, P, ev } of visibleSketches()) {
     const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
     const hovC = S.hover?.k === 'crv' && S.hover.sk === f.id ? S.hover.c : null;
-    const groups = { n: [], s: [], h: [] };
-    for (const { id, p } of ev.polys) (selC.has(id) ? groups.s : id === hovC ? groups.h : groups.n).push(...polyLineArr(P, p));
+    const groups = { n: [], s: [], h: [], ok: [] }, cur = S.cur === f.id, di = cur && f.curves.length ? dofInfo(f) : null;
+    for (const { id, p } of ev.polys) (selC.has(id) ? groups.s : id === hovC ? groups.h : di?.detC.has(id) ? groups.ok : groups.n).push(...polyLineArr(P, p));
     if (groups.n.length) skGroup.add(segLines(groups.n, MAT.sk));
+    if (groups.ok.length) skGroup.add(segLines(groups.ok, MAT.skOk));
     if (groups.h.length) skGroup.add(segLines(groups.h, MAT.skHov));
     if (groups.s.length) skGroup.add(segLines(groups.s, MAT.skSel));
     /* aree: leggera tinta per farle riconoscere, blu se scelte */
@@ -781,11 +1086,16 @@ function syncSketches() {
     for (const r of ev.regions) skGroup.add(regionMesh(P, r, sel.includes(r) ? MAT.reg : r === hov ? MAT.regHov : MAT.regIdle));
     /* punti: solo per lo schizzo su cui si lavora */
     if (S.cur === f.id) {
-      const arr = []; for (const pid in f.pts) { const w = toW(P, ...f.pts[pid]).addScaledVector(A3(P.n), 0.03); arr.push(w.x, w.y, w.z); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      const arr = [], arrOk = []; for (const pid in f.pts) { const w = toW(P, ...f.pts[pid]).addScaledVector(A3(P.n), 0.03); (di?.detP.has(pid) ? arrOk : arr).push(w.x, w.y, w.z); }
       const selP = S.sel.filter(s => s.k === 'pt' && s.sk === f.id).map(s => s.p);
-      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f0ff, size: 7, sizeAttenuation: false, depthTest: false }));
-      pts.renderOrder = 5; skGroup.add(pts);
+      for (const [a, col] of [[arr, 0xe8f0ff], [arrOk, 0x4ade80]]) {
+        if (!a.length) continue; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: col, size: 7, sizeAttenuation: false, depthTest: false })); pts.renderOrder = 5; skGroup.add(pts);
+      }
+      /* origine dello schizzo e linee delle quote */
+      { const o = toW(P, 0, 0), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.toArray(), 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf5b342, size: 6, sizeAttenuation: false, depthTest: false })); m.renderOrder = 5; skGroup.add(m); }
+      const dl = []; for (const k of f.cons) if (isDim(k)) { const G = dimGeom(f, k); if (G) for (const [a, b] of G.segs) dl.push(...polyLineArr(P, [a, b], 0.04)); }
+      if (dl.length) { const l = segLines(dl, MAT.skDim); l.renderOrder = 7; skGroup.add(l); }
       if (selP.length) { const a2 = selP.flatMap(p => f.pts[p] ? toW(P, ...f.pts[p]).toArray() : []); const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(a2, 3)); const sp = new THREE.Points(g2, new THREE.PointsMaterial({ color: 0x4f8cff, size: 11, sizeAttenuation: false, depthTest: false })); sp.renderOrder = 6; skGroup.add(sp); }
     }
   }
@@ -856,14 +1166,14 @@ const S = { sel: [], hover: null, tool: 'select', cur: null, active: null, feat:
 const TOOLS = { select: 'Seleziona', line: 'Linea', rect: 'Rettangolo', circle: 'Cerchio', arc: 'Arco', poly: 'Poligono' };
 const niceStep = x => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(x, 1e-4)))); for (const m of [1, 2, 5, 10]) if (m * p >= x) return m * p; return 10 * p; };
 
-function clearSel() { S.sel = []; S.feat = null; }
+function clearSel() { S.sel = []; S.feat = null; S.con = null; }
 function endActive() { S.active = null; }
 function select(items, add) {
-  endActive(); S.feat = null;
+  endActive(); S.feat = null; S.con = null;
   if (!add) S.sel = [];
   for (const it of items) {
     const fam = x => x.k === 'pt' || x.k === 'crv' ? 'sk' : x.k;
-    if (S.sel.length && (fam(S.sel[0]) !== fam(it) || (it.k === 'reg' && S.sel[0].sk !== it.sk))) S.sel = [];
+    if (S.sel.length && (fam(S.sel[0]) !== fam(it) || ((it.k === 'reg' || fam(it) === 'sk') && S.sel[0].sk !== it.sk))) S.sel = [];
     const i = S.sel.findIndex(s => sameItem(s, it));
     if (i >= 0) { if (add) S.sel.splice(i, 1); } else S.sel.push(it);
   }
@@ -899,24 +1209,61 @@ function planeUnder(e) {
   }
   return matchSketch(GROUND);
 }
+/* punto sotto il mouse con aggancio e vincoli automatici (come in un CAD):
+   punto esistente → stesso punto; origine → coincidente; metà di una linea → punto medio; su una curva → sulla curva;
+   altrimenti griglia + orizzontale/verticale, perpendicolare alla linea precedente o parallela a un'altra linea */
 function drawPoint(e) {
   const pl = DR.P ? { P: DR.P, sk: DR.sk, attach: DR.attach } : planeUnder(e);
   setRay(e); const hp = rayPlane(pl.P); if (!hp) return null;
-  let q = toL(pl.P, hp.w), pid = null, axis = null; const tol = pxAt(hp.t), f = pl.sk && feat(pl.sk);
+  let q = toL(pl.P, hp.w), pid = null, axis = null, snap = {}, inf = null; const tol = pxAt(hp.t), f = pl.sk && feat(pl.sk);
   let bd = 9 * tol;
   if (f) for (const id in f.pts) { const p = f.pts[id], d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < bd) { bd = d; pid = id; } }
-  const first = DR.pts[0];
-  if (!pid && first && !first.pid && DR.pts.length > 2 && Math.hypot(first.q[0] - q[0], first.q[1] - q[1]) < 9 * tol) return { ...pl, q: first.q.slice(), close: true, tol, t: hp.t };
-  if (pid) q = f.pts[pid].slice();
+  const first = DR.pts[0], last = DR.pts[DR.pts.length - 1];
+  if (!pid && first && !first.pid && DR.pts.length > 2 && Math.hypot(first.q[0] - q[0], first.q[1] - q[1]) < 9 * tol) return { ...pl, q: first.q.slice(), close: true, tol, t: hp.t, inf: 'Chiudi' };
+  if (pid) { q = f.pts[pid].slice(); inf = '●'; }
+  else if (Math.hypot(q[0], q[1]) < 9 * tol) { q = [0, 0]; snap.orig = true; inf = 'Origine'; }
   else {
-    const st = niceStep(tol * 3); q = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
-    const last = DR.pts[DR.pts.length - 1];
-    if (last && (S.tool === 'line' || (S.tool === 'arc' && DR.pts.length === 1))) {
-      const dx = q[0] - last.q[0], dy = q[1] - last.q[1], a = Math.atan2(Math.abs(dy), Math.abs(dx));
-      if (Math.hypot(dx, dy) > 1e-6) { if (a < 4 * D2R) { q[1] = last.q[1]; axis = 'h'; } else if (a > 86 * D2R) { q[0] = last.q[0]; axis = 'v'; } }
+    let best = null;
+    if (f) {
+      const ev = evalSketch(f);
+      for (const c of f.curves) {
+        if (c.t === 'line') {
+          const A = f.pts[c.a], B = f.pts[c.b], m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], dm = dist2(m, q);
+          if (dm < 8 * tol && (!best || dm < best.d)) best = { d: dm, q: m, mid: c.id };
+          const ds = distSeg(q, A, B);
+          if (ds < 6 * tol && (!best || ds + 4 * tol < best.d)) { const dx = B[0] - A[0], dy = B[1] - A[1], t = ((q[0] - A[0]) * dx + (q[1] - A[1]) * dy) / (dx * dx + dy * dy || 1); best = { d: ds + 4 * tol, q: [A[0] + dx * t, A[1] + dy * t], on: c.id }; }
+        } else {
+          const o = f.pts[c.o], r = curveMeasure(f, c), l = dist2(o, q), ds = Math.abs(l - r);
+          if (ds < 6 * tol && l > 1e-9 && (!best || ds + 4 * tol < best.d)) {
+            const pr = [o[0] + (q[0] - o[0]) / l * r, o[1] + (q[1] - o[1]) / l * r];
+            const poly = ev.polys.find(x => x.id === c.id)?.p; let near = c.t === 'circle';
+            if (!near && poly) for (let i = 0; i + 1 < poly.length && !near; i++) if (distSeg(pr, poly[i], poly[i + 1]) < 1e-3 + r * 0.02) near = true;
+            if (near) best = { d: ds + 4 * tol, q: pr, on: c.id };
+          }
+        }
+      }
+    }
+    if (best) { q = best.q.map(r6); if (best.mid) { snap.mid = best.mid; inf = 'Punto medio'; } else { snap.on = best.on; inf = 'Sulla curva'; } }
+    else {
+      const st = niceStep(tol * 3); q = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
+      if (last && (S.tool === 'line' || (S.tool === 'arc' && DR.pts.length === 1))) {
+        const dx = q[0] - last.q[0], dy = q[1] - last.q[1], L = Math.hypot(dx, dy), a = Math.atan2(Math.abs(dy), Math.abs(dx));
+        if (L > 1e-6) {
+          if (a < 4 * D2R) { q[1] = last.q[1]; axis = 'h'; inf = 'H'; } else if (a > 86 * D2R) { q[0] = last.q[0]; axis = 'v'; inf = 'V'; }
+          else if (S.tool === 'line' && f) {
+            /* perpendicolare alla linea precedente, altrimenti parallela a una linea dello schizzo */
+            const dirOf = c => { const A = f.pts[c.a], B = f.pts[c.b], l = dist2(A, B); return l > 1e-9 ? [(B[0] - A[0]) / l, (B[1] - A[1]) / l] : null; };
+            const prev = DR.lastC && f.curves.find(c => c.id === DR.lastC && c.t === 'line'), u = [dx / L, dy / L];
+            const tryDir = (d, t, id) => { const cs = u[0] * d[0] + u[1] * d[1]; if (Math.abs(Math.abs(cs) - 1) < 1 - Math.cos(3.5 * D2R)) { const s = Math.sign(cs) * L; q = [r6(last.q[0] + d[0] * s), r6(last.q[1] + d[1] * s)]; inf = t === 'perp' ? '⊥' : '∥'; return { t, d: id }; } return null; };
+            const pd = prev && dirOf(prev);
+            if (pd) { const r = tryDir([-pd[1], pd[0]], 'perp', prev.id); if (r) snap.rel = r; }
+            if (!snap.rel) for (const c of f.curves) { if (c.t !== 'line' || c.id === prev?.id) continue; const d = dirOf(c); if (!d || Math.abs(d[0]) < 1e-6 || Math.abs(d[1]) < 1e-6) continue; const r = tryDir(d, 'par', c.id); if (r) { snap.rel = r; break; } }
+          }
+        }
+      }
     }
   }
-  return { ...pl, q, pid, axis, tol, t: hp.t };
+  return { ...pl, q, pid, axis, tol, t: hp.t, inf, ...snap };
 }
 function ensureSketch() {
   let f = DR.sk && feat(DR.sk); if (f) return f;
@@ -924,10 +1271,20 @@ function ensureSketch() {
   if (!f.attach) delete f.attach;
   DOC.feats.push(f); DR.sk = f.id; S.cur = f.id; return f;
 }
-function addPt(f, d) { if (d.pid && f.pts[d.pid]) return d.pid; const id = nid('p'); f.pts[id] = [r6(d.q[0]), r6(d.q[1])]; d.pid = id; return id; }
+function addPt(f, d) {
+  if (d.pid && f.pts[d.pid]) return d.pid; const id = nid('p'); f.pts[id] = [r6(d.q[0]), r6(d.q[1])]; d.pid = id;
+  if (d.orig) f.cons.push(newCon('coi', { p: id, q: 'O' }));
+  if (d.mid && f.curves.some(c => c.id === d.mid)) f.cons.push(newCon('mid', { p: id, c: d.mid }));
+  else if (d.on && f.curves.some(c => c.id === d.on)) f.cons.push(newCon('on', { p: id, c: d.on }));
+  return id;
+}
 const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-function endChain() { DR.pts = []; DR.P = null; DR.sk = null; DR.attach = null; drawPreview(null); hideDimIn(); }
-function startDraw(d) { DR.P = d.P; DR.sk = d.sk; DR.attach = d.attach; DR.pts = [d]; if (d.sk) S.cur = d.sk; }
+function endChain() { DR.pts = []; DR.P = null; DR.sk = null; DR.attach = null; DR.lastC = null; drawPreview(null); hideDimIn(); }
+function startDraw(d) {
+  DR.P = d.P; DR.sk = d.sk; DR.attach = d.attach; DR.pts = [d]; DR.lastC = null; if (d.sk) S.cur = d.sk;
+  /* si parte dal capo libero di una linea: la perpendicolare si riferisce a quella */
+  const f = d.sk && feat(d.sk); if (f && d.pid) { const ls = curvesOfPoint(f, d.pid); if (ls.length === 1 && ls[0].t === 'line') DR.lastC = ls[0].id; }
+}
 function drawClick(e, typed) {
   const d = typed || drawPoint(e); if (!d) return;
   if (!DR.pts.length) { startDraw(d); drawPreview(d); refresh(); return; }
@@ -941,31 +1298,36 @@ function drawClick(e, typed) {
       const connected = d.pid && f.pts[d.pid] && curvesOfPoint(f, d.pid).length > 0;
       const pb = addPt(f, d);
       if (pb === first.pid || connected) closing = true;
-      const c = { id: nid('c'), t: 'line', a: pa, b: pb }; f.curves.push(c);
-      if (d.axis) f.cons.push({ t: d.axis, c: c.id });
-      if (d.len) f.cons.push({ t: 'len', c: c.id, v: d.len });
+      const c = { id: nid('c'), t: 'line', a: pa, b: pb }; f.curves.push(c); DR.lastC = c.id;
+      if (d.axis) f.cons.push(newCon(d.axis, { c: c.id }));
+      else if (d.rel && f.curves.some(x => x.id === d.rel.d)) f.cons.push(newCon(d.rel.t, { c: c.id, d: d.rel.d }));
+      if (d.len) f.cons.push(newCon('len', { c: c.id, v: d.len }));
     });
     if (closing) endChain(); else DR.pts.push(d);
     drawPreview(null); return;
   }
   if (tool === 'arc' && DR.pts.length === 1) { if (dist2(a.q, d.q) < 1e-6) return; DR.pts.push(d); return; }
   if (tool === 'arc') {
-    const [p0, p1] = DR.pts, k = bulge3(p0.q, p1.q, d.q);
-    commit(() => { const f = ensureSketch(); const c = { id: nid('c'), t: 'arc', a: addPt(f, p0), b: addPt(f, p1), k: r6(k) }; f.curves.push(c); if (typed?.r) { f.cons.push({ t: 'rad', c: c.id, v: typed.r }); solve(f); } });
+    const [p0, p1] = DR.pts, g = arcFrom3(p0.q, p1.q, d.q); if (!g) return;
+    commit(() => {
+      const f = ensureSketch(), A = addPt(f, p0), B = addPt(f, p1), o = addPt(f, { q: g.o });
+      const c = { id: nid('c'), t: 'arc', o, a: g.swap ? B : A, b: g.swap ? A : B }; f.curves.push(c);
+      if (typed?.r) { f.cons.push(newCon('rad', { c: c.id, v: typed.r })); solveSketch(f, { keep: new Set([A, B]) }); }
+    });
     endChain(); return;
   }
   if (tool === 'rect') {
     const [x0, y0] = a.q, [x1, y1] = d.q; if (Math.abs(x1 - x0) < 1e-6 || Math.abs(y1 - y0) < 1e-6) return;
     commit(() => {
       const f = ensureSketch(), p0 = addPt(f, a), p1 = addPt(f, { q: [x1, y0] }), p2 = addPt(f, d), p3 = addPt(f, { q: [x0, y1] });
-      const L = [[p0, p1, 'h'], [p1, p2, 'v'], [p2, p3, 'h'], [p3, p0, 'v']].map(([a, b, t]) => { const c = { id: nid('c'), t: 'line', a, b }; f.curves.push(c); f.cons.push({ t, c: c.id }); return c; });
-      if (typed?.w) { f.cons.push({ t: 'len', c: L[0].id, v: typed.w }, { t: 'len', c: L[1].id, v: typed.h }); }
+      const L = [[p0, p1, 'h'], [p1, p2, 'v'], [p2, p3, 'h'], [p3, p0, 'v']].map(([a, b, t]) => { const c = { id: nid('c'), t: 'line', a, b }; f.curves.push(c); f.cons.push(newCon(t, { c: c.id })); return c; });
+      if (typed?.w) { f.cons.push(newCon('len', { c: L[0].id, v: typed.w }), newCon('len', { c: L[1].id, v: typed.h })); }
     });
     endChain(); return;
   }
   if (tool === 'circle') {
     const r = typed?.r || dist2(a.q, d.q); if (r < 1e-4) return;
-    commit(() => { const f = ensureSketch(); const c = { id: nid('c'), t: 'circle', o: addPt(f, a), r: r6(r) }; f.curves.push(c); if (typed?.r) f.cons.push({ t: 'rad', c: c.id, v: typed.r }); });
+    commit(() => { const f = ensureSketch(); const c = { id: nid('c'), t: 'circle', o: addPt(f, a), r: r6(r) }; f.curves.push(c); if (typed?.r) f.cons.push(newCon('rad', { c: c.id, v: typed.r, dia: 1 })); });
     endChain(); return;
   }
   if (tool === 'poly') {
@@ -980,7 +1342,7 @@ function drawClick(e, typed) {
 }
 /* anteprima di ciò che si sta disegnando (linee bianche) e misura accanto al mouse */
 function drawPreview(d) {
-  clearGroup(drawGroup); DR.cur = d; if (!d) { invalidate(); return; }
+  clearGroup(drawGroup); DR.cur = d; if (!d) { $('#infLbl').hidden = true; invalidate(); return; }
   const P = DR.P || d.P, arr = [], pts = DR.pts.map(p => p.q), q = d.q;
   const L = poly => arr.push(...polyLineArr(P, poly, 0.05));
   let label = null;
@@ -991,13 +1353,14 @@ function drawPreview(d) {
     if (S.tool === 'circle') { const r = dist2(a, q); L(Array.from({ length: 97 }, (_, i) => [a[0] + r * Math.cos(i / 96 * TAU), a[1] + r * Math.sin(i / 96 * TAU)])); L([a, q]); label = { at: q, text: '⌀ ' + fmt(2 * r), kind: 'dia' }; }
     if (S.tool === 'poly') { const r = dist2(a, q), n = Math.max(3, S.sides | 0), a0 = Math.atan2(q[1] - a[1], q[0] - a[0]); L(Array.from({ length: n + 1 }, (_, i) => [a[0] + r * Math.cos(a0 + i * TAU / n), a[1] + r * Math.sin(a0 + i * TAU / n)])); label = { at: q, text: '⌀ ' + fmt(2 * r), kind: 'dia' }; }
     if (S.tool === 'arc' && pts.length === 1) { L([a, q]); label = { at: q, text: fmt(dist2(a, q)) + ' mm', kind: 'none' }; }
-    if (S.tool === 'arc' && pts.length === 2) { const k = bulge3(pts[0], pts[1], q); L(curvePoly({ pts: { a: pts[0], b: pts[1] } }, { t: 'arc', a: 'a', b: 'b', k })); const g = arcInfo(pts[0], pts[1], k); label = { at: q, text: g ? 'R ' + fmt(g.r) : '', kind: 'rad' }; }
+    if (S.tool === 'arc' && pts.length === 2) { const g = arcFrom3(pts[0], pts[1], q); if (g) { L(curvePoly({ pts: { a: g.a, b: g.b, o: g.o } }, { t: 'arc', a: 'a', b: 'b', o: 'o' })); label = { at: q, text: 'R ' + fmt(g.r), kind: 'rad' }; } else L([pts[0], pts[1]]); }
   }
   if (arr.length) { const l = segLines(arr, MAT.skDraw); l.renderOrder = 9; drawGroup.add(l); }
   const w = toW(P, ...q).addScaledVector(A3(P.n), 0.05);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(w.toArray(), 3));
   const mk = new THREE.Points(g, new THREE.PointsMaterial({ color: d.pid || d.close ? 0xf5b342 : 0xffffff, size: d.pid || d.close ? 11 : 7, sizeAttenuation: false, depthTest: false })); mk.renderOrder = 10; drawGroup.add(mk);
   DR.label = label; showDimIn(label, P);
+  const il = $('#infLbl'); if (d.inf) { const w2 = toW(P, ...q).project(camera), r = canvas.getBoundingClientRect(); il.hidden = false; il.textContent = d.inf; il.style.transform = `translate(${(w2.x + 1) / 2 * r.width - 10}px,${(1 - w2.y) / 2 * r.height - 30}px)`; } else il.hidden = true;
   invalidate();
 }
 /* casella per scrivere la misura mentre si disegna: basta digitare un numero */
@@ -1011,7 +1374,7 @@ function showDimIn(label, P) {
 }
 function hideDimIn() { dimIn.hidden = true; if (document.activeElement === dimIn) dimIn.blur(); }
 function applyTyped() {
-  const kind = dimIn.dataset.kind, nums = dimIn.value.split(/[x×;*\s]+/).map(num).filter(v => isFinite(v) && v > 0), d = DR.cur;
+  const kind = dimIn.dataset.kind, nums = dimIn.value.replace(/mm|⌀|R/gi, ' ').split(/[x×;\s]+/i).map(evalExpr).filter(v => isFinite(v) && v > 0), d = DR.cur;
   if (!nums.length || !d || !DR.pts.length) return;
   const a = DR.pts[DR.pts.length - 1].q;
   if (kind === 'len') { let dx = d.q[0] - a[0], dy = d.q[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-9) { dx = 1; dy = 0; l = 1; } drawClick(null, { ...d, pid: null, close: false, q: [r6(a[0] + dx / l * nums[0]), r6(a[1] + dy / l * nums[0])], len: nums[0] }); }
@@ -1185,19 +1548,24 @@ addEventListener('pointerup', e => {
 canvas.addEventListener('dblclick', e => e.preventDefault());
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (S.tool !== 'select' && DR.pts.length && !down?.moved) endChain(); });
 
-/* trascinare punti e linee dello schizzo: i vincoli tengono la forma, i corpi si aggiornano subito */
+/* trascinare punti e linee dello schizzo: il risolutore tiene i vincoli, si muove ciò che è libero; i corpi si aggiornano subito */
 function skDrag(e, dr) {
   setRay(e); const hp = rayPlane(dr.P); if (!hp) return;
   const q = toL(dr.P, hp.w), st = niceStep(pxAt(hp.t) * 3), sq = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
   live(() => {
-    const f = dr.f, it = dr.it, O = dr.orig;
-    f.pts = JSON.parse(JSON.stringify(O.pts)); for (const c of f.curves) { const oc = O.curves.find(x => x.id === c.id); if (oc) Object.assign(c, JSON.parse(JSON.stringify(oc))); }
-    if (!dr.q0) { dr.q0 = q; }
-    if (it.k === 'pt') { f.pts[it.p] = sq; solve(f, new Set([it.p])); return; }
-    const c = f.curves.find(x => x.id === it.c); if (!c) return;
-    if (c.t === 'line') { const dx = sq[0] - Math.round(dr.q0[0] / st) * st, dy = sq[1] - Math.round(dr.q0[1] / st) * st; for (const k of ['a', 'b']) { const p = O.pts[c[k]]; f.pts[c[k]] = [r6(p[0] + dx), r6(p[1] + dy)]; } solve(f, new Set([c.a, c.b])); }
-    else if (c.t === 'circle') { const o = f.pts[c.o]; c.r = r6(Math.max(0.05, Math.round(dist2(o, q) / st) * st)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = c.r; }
-    else if (c.t === 'arc') { c.k = r6(bulge3(f.pts[c.a], f.pts[c.b], q)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = r6(curveMeasure(f, c)); }
+    const f = dr.f, it = dr.it, O = dr.orig, L = dr.last || O;
+    const restore = src => { f.pts = JSON.parse(JSON.stringify(src.pts)); for (const c of f.curves) { const oc = src.curves.find(x => x.id === c.id); if (oc) Object.assign(c, JSON.parse(JSON.stringify(oc))); } };
+    restore(L); if (!dr.q0) dr.q0 = sq;
+    const keep = new Set();
+    if (it.k === 'pt') { f.pts[it.p] = sq; keep.add(it.p); }
+    else {
+      const c = f.curves.find(x => x.id === it.c); if (!c) return;
+      if (c.t === 'line') { const dx = sq[0] - dr.q0[0], dy = sq[1] - dr.q0[1]; for (const k of ['a', 'b']) { const p = O.pts[c[k]]; f.pts[c[k]] = [r6(p[0] + dx), r6(p[1] + dy)]; keep.add(c[k]); } }
+      else if (c.t === 'circle') { c.r = r6(Math.max(0.05, Math.round(dist2(f.pts[c.o], q) / st) * st)); keep.add(c.id); }
+      else { const o = f.pts[c.o], r = Math.max(0.05, Math.round(dist2(o, q) / st) * st); for (const k of ['a', 'b']) { const p = f.pts[c[k]], l = dist2(o, p) || 1; f.pts[c[k]] = [r6(o[0] + (p[0] - o[0]) / l * r), r6(o[1] + (p[1] - o[1]) / l * r)]; keep.add(c[k]); } }
+    }
+    const res = solveSketch(f, { keep });
+    if (res.ok) dr.last = JSON.parse(JSON.stringify({ pts: f.pts, curves: f.curves })); else restore(L);
   });
 }
 
@@ -1212,6 +1580,7 @@ function renderPanel() {
   else if (S.tool !== 'select') h = drawPanel();
   else if (S.active && feat(S.active)) h = extrudePanel(feat(S.active));
   else if (S.feat && feat(S.feat)) h = featPanel(feat(S.feat));
+  else if (S.con && feat(S.con.sk)?.cons.some(k => k.id === S.con.id)) { const f = feat(S.con.sk); h = conPanel(f, f.cons.find(k => k.id === S.con.id)); }
   else if (!S.sel.length) h = idlePanel();
   else { const k = S.sel[0].k; h = k === 'reg' ? regPanel() : k === 'face' ? facePanel() : k === 'body' ? bodyPanel() : sketchItemPanel(); }
   ctx.innerHTML = h;
@@ -1227,7 +1596,7 @@ function idlePanel() {
 }
 function drawPanel() {
   const hints = {
-    line: 'Clic per ogni punto. Clic sul primo punto per chiudere, Esc o tasto destro per finire. Scrivi un numero per la lunghezza.',
+    line: 'Clic per ogni punto. Clic sul primo punto per chiudere, Esc o tasto destro per finire. Scrivi un numero per la lunghezza. I vincoli (H, V, ⊥, ∥, punto medio, sulla curva) si aggiungono da soli quando compare l\'etichetta viola.',
     rect: 'Clic su un angolo e poi sull\'angolo opposto. Scrivi «40x20» per le misure.',
     circle: 'Clic sul centro e poi sul bordo. Scrivi un numero per il diametro.',
     arc: 'Clic sull\'inizio, sulla fine e poi su un punto dell\'arco.',
@@ -1265,20 +1634,70 @@ function bodyPanel() {
   ${ids.length > 1 ? `<h4>Booleane (il primo scelto è il principale)</h4><div class="row">${btn('b-union', 'Unisci')}${btn('b-sub', 'Sottrai')}${btn('b-isect', 'Interseca')}</div>` : ''}
   <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
 }
-function sketchItemPanel() {
-  const f = feat(S.sel[0].sk); if (!f) return '';
+/* stato di definizione dello schizzo (verde = tutto bloccato, blu = ancora libero) */
+function dofHtml(f) {
+  const di = dofInfo(f), all = Object.keys(f.pts).length;
+  if (di.bad) return `<div class="dof bad"><b></b>Vincoli in conflitto: annulla l'ultima modifica</div>`;
+  return di.dof === 0 ? `<div class="dof ok"><b></b>Schizzo completamente definito</div>`
+    : `<div class="dof"><b></b>${di.detP.size - 1} di ${all} punti bloccati · ancora ${di.dof} ${di.dof === 1 ? 'grado' : 'gradi'} di libertà</div>`;
+}
+/* elementi scelti nello schizzo */
+function skSelParts() {
+  const f = feat(S.sel[0]?.sk); if (!f) return null;
   const crvs = S.sel.filter(s => s.k === 'crv').map(s => f.curves.find(c => c.id === s.c)).filter(Boolean);
   const pts = S.sel.filter(s => s.k === 'pt').map(s => s.p).filter(p => f.pts[p]);
-  let h = `<h3>${crvs.length + pts.length > 1 ? (crvs.length + pts.length) + ' elementi' : crvs[0] ? { line: 'Linea', circle: 'Cerchio', arc: 'Arco' }[crvs[0].t] : 'Punto'}</h3><p class="sub">${esc(f.name)}</p>`;
-  if (crvs.length === 1 && !pts.length) {
-    const c = crvs[0], m = curveMeasure(f, c), has = t => f.cons.some(k => k.c === c.id && k.t === t);
-    if (c.t === 'line') h += `<div class="grid2">${fld('len', 'Lunghezza (mm)', fmt(m))}</div><h4>Vincoli</h4><div class="row">${btn('con-h', 'Orizzontale', has('h') ? 'on' : '')}${btn('con-v', 'Verticale', has('v') ? 'on' : '')}${has('len') ? btn('con-len', 'Libera la lunghezza') : ''}</div>`;
-    if (c.t === 'circle') h += `<div class="grid2">${fld('dia', 'Diametro (mm)', fmt(2 * m))}</div>`;
-    if (c.t === 'arc') h += `<div class="grid2">${fld('rad', 'Raggio (mm)', fmt(m))}</div>`;
+  return { f, crvs, pts, L: crvs.filter(c => c.t === 'line'), R: crvs.filter(c => c.t !== 'line') };
+}
+/* vincoli proponibili per la selezione: [azione, etichetta, già presente] */
+function conOptions(sp) {
+  const { f, crvs, pts, L, R } = sp, n = crvs.length + pts.length, out = [];
+  const has = (t, test) => f.cons.some(k => k.t === t && test(k));
+  const pair = (k, a, b) => (k.c === a && k.d === b) || (k.c === b && k.d === a);
+  if (L.length === n && n >= 1) {
+    out.push(['h', 'Orizzontale', L.every(c => has('h', k => k.c === c.id))], ['v', 'Verticale', L.every(c => has('v', k => k.c === c.id))]);
+    if (n >= 2) out.push(['eq', 'Uguali', false]);
+    if (n === 2) out.push(['par', 'Parallele', has('par', k => pair(k, L[0].id, L[1].id))], ['perp', 'Perpendicolari', has('perp', k => pair(k, L[0].id, L[1].id))]);
   }
-  if (pts.length === 1 && !crvs.length) { const p = f.pts[pts[0]]; h += `<div class="grid2">${fld('px', 'X', fmt(p[0]))}${fld('py', 'Y', fmt(p[1]))}</div>`; }
-  h += `<p class="hint">Trascina punti e linee per modificarli: i corpi si aggiornano.</p><div class="row">${btn('delsk', 'Elimina (Canc)', 'red')}${btn('allreg', 'Profili dello schizzo')}</div>`;
+  if (R.length === n && n >= 2) { out.push(['eq', 'Stesso raggio', false]); if (n === 2) out.push(['conc', 'Concentrici', false], ['tan', 'Tangenti', false]); }
+  if (n === 2 && L.length === 1 && R.length === 1) out.push(['tan', 'Tangente', false]);
+  if (pts.length === n && n === 2) out.push(['coi', 'Unisci i punti', false], ['hp', 'Allineati in orizzontale', false], ['vp', 'Allineati in verticale', false]);
+  if (pts.length === 1 && n === 2 && L.length === 1) out.push(['on', 'Sulla linea', false], ['mid', 'Punto medio', false]);
+  if (pts.length === 1 && n === 2 && R.length === 1) out.push(['on', 'Sulla curva', false], ['ctr', 'Al centro', false]);
+  if (pts.length === 1 && n === 1) out.push(['fix', 'Fissa il punto', has('fix', k => k.p === pts[0])], ['org', 'Sull\'origine', has('coi', k => k.p === pts[0] && k.q === 'O')]);
+  return out;
+}
+function sketchItemPanel() {
+  const sp = skSelParts(); if (!sp) return ''; const { f, crvs, pts, L, R } = sp, n = crvs.length + pts.length;
+  let h = `<h3>${n > 1 ? n + ' elementi' : crvs[0] ? { line: 'Linea', circle: 'Cerchio', arc: 'Arco' }[crvs[0].t] : 'Punto'}</h3><p class="sub">${esc(f.name)}</p>${dofHtml(f)}`;
+  const q = (t, test) => f.cons.find(k => k.t === t && test(k));
+  const dimFld = (t, label, cur, test, extra = '') => fld('dm-' + t, label + (q(t, test) ? ' 🔒' : ''), fmt(cur), extra);
+  let flds = '';
+  if (n === 1 && crvs.length === 1) {
+    const c = crvs[0], m = curveMeasure(f, c);
+    if (c.t === 'line') flds = dimFld('len', 'Lunghezza (mm)', m, k => k.c === c.id);
+    if (c.t === 'circle') flds = dimFld('dia', 'Diametro (mm)', 2 * m, k => k.t === 'rad' && k.c === c.id);
+    if (c.t === 'arc') flds = dimFld('rad', 'Raggio (mm)', m, k => k.c === c.id);
+  }
+  if (n === 1 && pts.length === 1) { const p = f.pts[pts[0]]; flds = fld('px', 'X', fmt(p[0])) + fld('py', 'Y', fmt(p[1])); }
+  if (n === 2 && pts.length === 2) {
+    const [a, b] = pts.map(p => f.pts[p]), pq = k => (k.p === pts[0] && k.q === pts[1]) || (k.p === pts[1] && k.q === pts[0]);
+    flds = dimFld('dist', 'Distanza', dist2(a, b), pq) + dimFld('hdist', 'Dist. orizzontale', Math.abs(b[0] - a[0]), pq) + dimFld('vdist', 'Dist. verticale', Math.abs(b[1] - a[1]), pq);
+  }
+  if (n === 2 && pts.length === 1 && L.length === 1) { const m = dimMeasure(f, { t: 'pld', p: pts[0], c: L[0].id }); flds = dimFld('pld', 'Distanza dalla linea', m.v, k => k.p === pts[0] && k.c === L[0].id); }
+  if (n === 2 && L.length === 2) { const m = dimMeasure(f, { t: 'ang', c: L[0].id, d: L[1].id, s: 1 }); flds = dimFld('ang', 'Angolo (°)', m.v, k => (k.c === L[0].id && k.d === L[1].id) || (k.c === L[1].id && k.d === L[0].id)); }
+  if (n === 2 && R.length === 2 && !pts.length) { const o1 = f.pts[R[0].o], o2 = f.pts[R[1].o]; flds = fld('dm-cdist', 'Distanza tra i centri', fmt(dist2(o1, o2))); }
+  if (flds) h += `<div class="grid2">${flds}</div><p class="hint">Scrivi una misura per bloccarla (anche 40/2+5). Le misure bloccate comandano la forma.</p>`;
+  const opts = conOptions(sp);
+  if (opts.length) h += `<h4>Vincoli</h4><div class="row">${opts.map(([t, lab, on]) => btn('con-' + t, lab, on ? 'on' : '')).join('')}</div>`;
+  /* vincoli già presenti sugli elementi scelti */
+  const ids = new Set([...crvs.map(c => c.id), ...pts]), mine = f.cons.filter(k => [k.c, k.d, k.p, k.q].some(x => x !== undefined && ids.has(x)));
+  if (mine.length) h += `<h4>Vincoli presenti</h4><div class="conl">${mine.map(k => `<span>${esc(CDEF[k.t]?.[0] || k.t)}${isDim(k) ? ' ' + esc(dimText(f, k)) : ''}<button data-cdel="${k.id}" title="Togli">×</button></span>`).join('')}</div>`;
+  h += `<p class="hint">Trascina punti e linee: si muove solo ciò che i vincoli lasciano libero.</p><div class="row">${btn('delsk', 'Elimina (Canc)', 'red')}${btn('allreg', 'Profili dello schizzo')}</div>`;
   return h;
+}
+/* pannello di un vincolo scelto dal suo simbolo */
+function conPanel(f, k) {
+  return `<h3>Vincolo: ${esc(CDEF[k.t]?.[0] || k.t)}</h3><p class="sub">${esc(f.name)}</p>${dofHtml(f)}<div class="row">${btn('condel', 'Togli il vincolo (Canc)', 'red')}${btn('conok', 'Chiudi')}</div>`;
 }
 function extrudePanel(f) {
   const err = MOD.errs[f.id];
@@ -1292,7 +1711,7 @@ const btnOp = (k, l, on, cur) => `<button data-op="${k}" class="${on ? 'on' : cu
 function featPanel(f) {
   const err = MOD.errs[f.id];
   let h = `<h3>${esc(f.name)}</h3><p class="sub">${LABEL[f.type]}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p><div class="fld"><label>Nome</label><input data-f="fname" value="${esc(f.name)}"></div>`;
-  if (f.type === 'sketch') h += `<p class="hint">${f.curves.length} curve · ${evalSketch(f).regions.length} profili${f.attach ? ' · segue la faccia su cui è disegnato' : ''}</p><div class="row">${btn('skedit', 'Modifica')}${btn('allreg', 'Profili')}${btn('skhide', DOC.hid[f.id] ? 'Mostra' : 'Nascondi')}</div>`;
+  if (f.type === 'sketch') h += (f.curves.length ? dofHtml(f) : '') + `<p class="hint">${f.cons.length} vincoli · ${f.curves.length} curve · ${evalSketch(f).regions.length} profili${f.attach ? ' · segue la faccia su cui è disegnato' : ''}</p><div class="row">${btn('skedit', 'Modifica')}${btn('allreg', 'Profili')}${btn('skhide', DOC.hid[f.id] ? 'Mostra' : 'Nascondi')}</div>`;
   if (f.type === 'move') { const M = new THREE.Matrix4().fromArray(f.m), t = V3().setFromMatrixPosition(M); h += `<p class="hint">Spostamento ${fmt(t.x)}, ${fmt(t.y)}, ${fmt(t.z)} mm di ${f.bodies.length} corp${f.bodies.length === 1 ? 'o' : 'i'}</p>`; }
   if (f.type === 'bool') h += `<p class="hint">${{ union: 'Unione', sub: 'Sottrazione', isect: 'Intersezione' }[f.kind]} su ${esc(bodyProps(f.target).name)}</p>`;
   h += `<div class="row" style="margin-top:8px">${btn('delfeat', 'Elimina passo', 'red')}</div><p class="hint">I passi successivi si ricalcolano da soli.</p>`;
@@ -1300,6 +1719,7 @@ function featPanel(f) {
 }
 ctx.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.cdel) { const f = feat(S.sel[0]?.sk); if (f) commit(() => { f.cons = f.cons.filter(k => k.id !== t.dataset.cdel); }); return; }
   if (t.dataset.tool) return setTool(t.dataset.tool);
   if (t.dataset.base !== undefined) { S.base = t.dataset.base || null; endChain(); renderPanel(); return; }
   if (t.dataset.gm) { S.gmode = t.dataset.gm; tc.setMode(S.gmode); renderPanel(); return; }
@@ -1329,11 +1749,13 @@ function action(a) {
     case 'hide': commit(() => { for (const id of selBodies()) DOC.hid[id] = true; }); clearSel(); refresh(); break;
     case 'stlsel': exportSTL(selBodies()); break;
     case 'del': case 'delsk': deleteSel(); break;
-    case 'con-h': case 'con-v': case 'con-len': { const c = S.sel[0].c, t = a.slice(4); commit(() => { const i = f0.cons.findIndex(k => k.c === c && k.t === t); if (i >= 0) f0.cons.splice(i, 1); else { f0.cons = f0.cons.filter(k => !(k.c === c && (k.t === 'h' || k.t === 'v'))); f0.cons.push({ t, c }); solve(f0, new Set([f0.curves.find(x => x.id === c).a])); } }); break; }
+    case 'condel': { const f = feat(S.con.sk), id = S.con.id; commit(() => { f.cons = f.cons.filter(k => k.id !== id); }); S.con = null; refresh(); break; }
+    case 'conok': S.con = null; refresh(); break;
+    default: if (a.startsWith('con-')) applyCon(a.slice(4));
   }
 }
 function field(k, val) {
-  const v = num(val), f0 = S.sel[0]?.sk && feat(S.sel[0].sk);
+  const v = isFinite(evalExpr(val)) ? evalExpr(val) : num(val), f0 = S.sel[0]?.sk && feat(S.sel[0].sk);
   if (k === 'sides') { if (v >= 3) S.sides = Math.round(v); return; }
   if (k === 'bname') { const id = selBodies()[0]; commit(() => { DOC.props[id] = { ...bodyProps(id), name: val.trim() || 'Corpo' }; }); return; }
   if (k === 'fname') { const f = feat(S.feat); commit(() => { f.name = val.trim() || f.name; }); return; }
@@ -1341,14 +1763,77 @@ function field(k, val) {
   if (!isFinite(v)) { renderPanel(); return; }
   if (k === 'ed') { const f = feat(S.active); if (Math.abs(v) < 1e-6) return; commit(() => { f.d = v; resolveOp(f); opChanged(f); }); return; }
   if (!f0) return;
-  const c = f0.curves.find(x => x.id === S.sel[0].c);
-  commit(() => {
-    if (k === 'len' && c && v > 0) { f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'len')); f0.cons.push({ t: 'len', c: c.id, v }); solve(f0, new Set([c.a])); }
-    if ((k === 'dia' || k === 'rad') && c && v > 0) { const r = k === 'dia' ? v / 2 : v; f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f0.cons.push({ t: 'rad', c: c.id, v: r }); solve(f0); }
-    if ((k === 'px' || k === 'py')) { const p = S.sel[0].p; f0.pts[p][k === 'px' ? 0 : 1] = v; solve(f0, new Set([p])); }
+  if (k.startsWith('dm-')) { if (!(v >= 0)) return renderPanel(); return setSelDim(k.slice(3), v); }
+  if (k === 'px' || k === 'py') {
+    const p = S.sel[0].p, i = k === 'px' ? 0 : 1, fx = f0.cons.find(x => x.t === 'fix' && x.p === p);
+    const err = tryEdit(f0, () => { f0.pts[p][i] = v; if (fx) fx.v[i] = v; return solveSketch(f0, { keep: new Set([p]) }).ok ? null : 'Il punto non può andare lì con i vincoli attuali'; });
+    if (err) toast(err);
+  }
+}
+/* modifica dello schizzo con annulla: se fn restituisce un errore tutto torna com'era e non entra nella cronologia */
+function tryEdit(f, fn) {
+  const before = snapDoc(), keep = JSON.stringify({ pts: f.pts, curves: f.curves, cons: f.cons });
+  const err = fn();
+  if (err) { Object.assign(f, JSON.parse(keep)); renderPanel(); return err; }
+  UNDO.push(before); if (UNDO.length > 120) UNDO.shift(); REDO.length = 0; changed(); return null;
+}
+/* quota sugli elementi scelti: esiste → cambia il valore, altrimenti la crea */
+function setSelDim(t, v) {
+  const sp = skSelParts(); if (!sp) return; const { f, crvs, pts, L, R } = sp; let k = null, nk = null;
+  const pq = x => (x.p === pts[0] && x.q === pts[1]) || (x.p === pts[1] && x.q === pts[0]);
+  if (t === 'len') { k = f.cons.find(x => x.t === 'len' && x.c === L[0].id); nk = { c: L[0].id }; }
+  if (t === 'dia' || t === 'rad') { k = f.cons.find(x => x.t === 'rad' && x.c === crvs[0].id); nk = { c: crvs[0].id, dia: t === 'dia' ? 1 : undefined }; if (t === 'dia') v /= 2; t = 'rad'; }
+  if (t === 'dist') { k = f.cons.find(x => x.t === 'dist' && pq(x)); nk = { p: pts[0], q: pts[1] }; }
+  if (t === 'hdist' || t === 'vdist') { k = f.cons.find(x => x.t === t && pq(x)); const m = dimMeasure(f, { t, p: pts[0], q: pts[1], s: 1 }); nk = { p: pts[0], q: pts[1], s: m.s }; }
+  if (t === 'pld') { k = f.cons.find(x => x.t === 'pld' && x.p === pts[0] && x.c === L[0].id); nk = { p: pts[0], c: L[0].id, s: dimMeasure(f, { t, p: pts[0], c: L[0].id, s: 1 }).s }; }
+  if (t === 'ang') { k = f.cons.find(x => x.t === 'ang' && ((x.c === L[0].id && x.d === L[1].id) || (x.c === L[1].id && x.d === L[0].id))); nk = { c: L[0].id, d: L[1].id, s: dimMeasure(f, { t, c: L[0].id, d: L[1].id, s: 1 }).s }; }
+  if (t === 'cdist') { t = 'dist'; const a = R[0].o, b = R[1].o; k = f.cons.find(x => x.t === 'dist' && ((x.p === a && x.q === b) || (x.p === b && x.q === a))); nk = { p: a, q: b }; }
+  if (t === 'ang' && !(v > 0 && v < 180)) return toast('L\'angolo va tra 0 e 180°'), renderPanel();
+  if (t !== 'ang' && t !== 'hdist' && t !== 'vdist' && t !== 'pld' && !(v > 0)) return toast('La misura deve essere maggiore di zero'), renderPanel();
+  const err = tryEdit(f, () => {
+    if (k) { const id = k.id; return setDimValue(f, f.cons.find(x => x.id === id), v); }
+    for (const x in nk) if (nk[x] === undefined) delete nk[x];
+    return addConstraint(f, newCon(t, { ...nk, v }), new Set(dimKeep(f, { t, ...nk })));
   });
+  if (err) toast(err);
+}
+/* vincolo geometrico sugli elementi scelti */
+function applyCon(t) {
+  const sp = skSelParts(); if (!sp) return; const { f, crvs, pts, L, R } = sp;
+  const keepAll = new Set(crvs.length ? [crvs[0].a, crvs[0].b, crvs[0].o, crvs[0].id].filter(Boolean) : [pts[0]]);
+  /* vincolo già presente (pulsante acceso) → si toglie */
+  const isPair = k => crvs.length === 2 && ((k.c === crvs[0].id && k.d === crvs[1].id) || (k.c === crvs[1].id && k.d === crvs[0].id));
+  const off = (t === 'h' || t === 'v') && L.length && L.every(c => f.cons.some(k => k.t === t && k.c === c.id)) ? k => k.t === t && L.some(c => c.id === k.c)
+    : (t === 'par' || t === 'perp') && f.cons.some(k => k.t === t && isPair(k)) ? k => k.t === t && isPair(k)
+    : t === 'fix' && f.cons.some(k => k.t === 'fix' && k.p === pts[0]) ? k => k.t === 'fix' && k.p === pts[0]
+    : t === 'org' && f.cons.some(k => k.t === 'coi' && k.p === pts[0] && k.q === 'O') ? k => k.t === 'coi' && k.p === pts[0] && k.q === 'O' : null;
+  if (off) { commit(() => { f.cons = f.cons.filter(k => !off(k)); }); return; }
+  const err = tryEdit(f, () => {
+    const add = (tt, o) => addConstraint(f, newCon(tt, o), keepAll);
+    if (t === 'h' || t === 'v') { for (const c of L) { f.cons = f.cons.filter(k => !(k.c === c.id && (k.t === 'h' || k.t === 'v'))); const e = add(t, { c: c.id }); if (e) return e; } return null; }
+    if (t === 'eq') { for (let i = 1; i < crvs.length; i++) { const e = add('eq', { c: crvs[0].id, d: crvs[i].id }); if (e) return e; } return null; }
+    if (t === 'par' || t === 'perp') return add(t, { c: L[0].id, d: L[1].id });
+    if (t === 'conc') return add('conc', { c: R[0].id, d: R[1].id });
+    if (t === 'tan') {
+      const [c, d] = L.length ? [L[0], R[0]] : R, sys = sysOf(f);
+      let s0 = 1;
+      if (c.t === 'line') { const r = residual({ t: 'pld', p: d.o, c: c.id, s: 1, v: 0 }, sys, sys.X)[0]; s0 = r < 0 ? -1 : 1; }
+      else { const dd = dist2(f.pts[c.o], f.pts[d.o]), r1 = curveMeasure(f, c), r2 = curveMeasure(f, d); s0 = Math.abs(dd - (r1 + r2)) <= Math.abs(dd - Math.abs(r1 - r2)) ? 1 : -1; }
+      return add('tan', { c: c.id, d: d.id, s: s0 });
+    }
+    if (t === 'coi') { const [a, b] = pts; mergePoints(f, a, b); return solveSketch(f, { keep: new Set([a]) }).ok ? null : 'I due punti non possono coincidere con i vincoli attuali'; }
+    if (t === 'ctr') { const o = R[0].o; mergePoints(f, o, pts[0]); return solveSketch(f, { keep: new Set([o]) }).ok ? null : 'Non riesco a portare il punto al centro'; }
+    if (t === 'hp' || t === 'vp') return addConstraint(f, newCon(t, { p: pts[0], q: pts[1] }), new Set([pts[0]]));
+    if (t === 'on' || t === 'mid') return addConstraint(f, newCon(t, { p: pts[0], c: crvs[0].id }), new Set([crvs[0].a, crvs[0].b, crvs[0].o].filter(Boolean)));
+    if (t === 'fix') { f.cons.push(newCon('fix', { p: pts[0], v: f.pts[pts[0]].slice() })); return null; }
+    if (t === 'org') return addConstraint(f, newCon('coi', { p: pts[0], q: 'O' }), new Set());
+    return null;
+  });
+  if (err) toast(err);
+  else if (t === 'coi' || t === 'ctr') { S.sel = S.sel.filter(it => it.k !== 'pt' || feat(it.sk).pts[it.p]); refresh(); }
 }
 function deleteSel() {
+  if (S.con) { action('condel'); return; }
   if (S.active) { action('delfeat'); return; }
   if (S.feat) { action('delfeat'); return; }
   const it = S.sel[0]; if (!it) return;
@@ -1399,40 +1884,64 @@ $('#itemsList').addEventListener('click', e => {
 $('#bItems').onclick = () => { $('#items').hidden = !$('#items').hidden; $('#bItems').classList.toggle('on', !$('#items').hidden); store.set('f3v2items', !$('#items').hidden); renderItems(); };
 if (store.get('f3v2items', true)) { $('#items').hidden = false; $('#bItems').classList.add('on'); }
 
-/* ============ quote dello schizzo (clic per modificare) ============ */
+/* ============ quote e simboli dei vincoli dello schizzo (clic per modificare) ============ */
 const dimsEl = $('#dims'); let DIMS = [];
 function renderDims() {
   DIMS = []; const f = S.cur && feat(S.cur), P = f && skPlaneOf(f.id);
-  if (f && P && S.tool === 'select' && !DOC.hid[f.id]) {
-    const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
-    for (const c of f.curves) {
-      const con = f.cons.find(k => k.c === c.id && (k.t === 'len' || k.t === 'rad')), on = selC.has(c.id);
-      if (!con && !on) continue;
-      const m = curveMeasure(f, c); let at, text, kind;
-      if (c.t === 'line') { const a = f.pts[c.a], b = f.pts[c.b], l = Math.max(1e-9, dist2(a, b)); at = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / l * 0.001, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * 0.001]; text = fmt(m); kind = 'len'; }
-      else if (c.t === 'circle') { const o = f.pts[c.o]; at = [o[0] + c.r * 0.7071, o[1] + c.r * 0.7071]; text = '⌀' + fmt(2 * m); kind = 'dia'; }
-      else { const g = arcInfo(f.pts[c.a], f.pts[c.b], c.k); if (!g) continue; const t = g.a0 + g.th / 2; at = [g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]; text = 'R' + fmt(m); kind = 'rad'; }
-      DIMS.push({ w: toW(P, ...at), text, kind, c: c.id, fixed: !!con, sk: f.id });
+  /* con un profilo scelto o durante l'estrusione quote e simboli si nascondono: non coprono la freccia */
+  if (f && P && S.tool === 'select' && !DOC.hid[f.id] && !S.active && !S.sel.some(s => s.k === 'reg')) {
+    const W = at => toW(P, ...at);
+    /* quote che comandano (arancioni) */
+    const dirW = (at, d) => d && W([at[0] + d[0], at[1] + d[1]]);
+    for (const k of f.cons) if (isDim(k)) { const G = dimGeom(f, k); if (G) DIMS.push({ w: W(G.at), dw: dirW(G.at, G.dir), px: 12, text: dimText(f, k), kind: 'dim', kid: k.id, sk: f.id }); }
+    /* misure delle linee/curve scelte non ancora bloccate (tratteggiate): clic per bloccarle */
+    for (const s of S.sel) if (s.k === 'crv' && s.sk === f.id) {
+      const c = f.curves.find(x => x.id === s.c); if (!c) continue;
+      const t = c.t === 'line' ? 'len' : 'rad'; if (f.cons.some(k => k.t === t && k.c === c.id)) continue;
+      const k = { t, c: c.id, v: curveMeasure(f, c), dia: c.t === 'circle' ? 1 : undefined }, G = dimGeom(f, k); if (G) DIMS.push({ w: W(G.at), dw: dirW(G.at, G.dir), px: 12, text: dimText(f, k), kind: 'drv', nk: k, sk: f.id });
     }
+    /* simboli dei vincoli geometrici, impilati se cadono nello stesso punto */
+    const slots = new Map();
+    for (const g of conGlyphs(f)) { const key = g.at.map(v => v.toFixed(3)).join(); const n = slots.get(key) || 0; slots.set(key, n + 1); DIMS.push({ w: W(g.at), dw: dirW(g.at, g.dir), px: 15, text: g.txt, kind: 'cg', kid: g.id, sk: f.id, slot: n, pt: g.pt }); }
   }
-  dimsEl.innerHTML = DIMS.map((d, i) => `<button class="dim ${d.fixed ? 'fix' : ''}" data-dim="${i}" title="${d.fixed ? 'Misura bloccata: clic per cambiarla' : 'Clic per bloccare questa misura'}">${d.text}</button>`).join('');
+  dimsEl.innerHTML = DIMS.map((d, i) => d.kind === 'cg'
+    ? `<button class="cg ${S.con?.id === d.kid ? 'on' : ''}" data-dim="${i}" title="${esc(CDEF[feat(d.sk).cons.find(k => k.id === d.kid)?.t]?.[0] || '')} · clic per sceglierlo">${esc(d.text)}</button>`
+    : `<button class="dim ${d.kind === 'dim' ? 'fix' : 'drv'}" data-dim="${i}" title="${d.kind === 'dim' ? 'Quota: clic per cambiarla' : 'Clic per bloccare questa misura'}">${esc(d.text)}${d.kind === 'dim' ? '<span class="x" data-dimdel="' + i + '" title="Togli la quota">×</span>' : ''}</button>`).join('');
   positionDims();
 }
 function positionDims() {
   const r = canvas.getBoundingClientRect(), al = $('#arwLbl');
   if (ARW && S.active) { const p = arrow.position.clone().addScaledVector(ARW.N, arrow.scale.x * 1.15).project(camera); al.hidden = false; al.textContent = fmt(ARW.d) + ' mm'; al.style.transform = `translate(${(p.x + 1) / 2 * r.width + 12}px,${(1 - p.y) / 2 * r.height - 10}px)`; } else al.hidden = true;
   if (!DIMS.length) return;
-  DIMS.forEach((d, i) => { const el = dimsEl.children[i]; if (!el) return; const p = d.w.clone().project(camera); el.style.transform = `translate(${(p.x + 1) / 2 * r.width}px,${(1 - p.y) / 2 * r.height}px) translate(-50%,-50%)`; el.style.display = p.z > 1 ? 'none' : ''; });
+  DIMS.forEach((d, i) => {
+    const el = dimsEl.children[i]; if (!el) return; const p = d.w.clone().project(camera);
+    let dx = 0, dy = 0;
+    if (d.dw) { const q = d.dw.clone().project(camera), sx = (q.x - p.x) * r.width, sy = -(q.y - p.y) * r.height, l = Math.hypot(sx, sy); if (l > 1e-6) { dx = sx / l * d.px; dy = sy / l * d.px; } }
+    if (d.kind === 'cg') { if (d.pt) { dx += 12; dy -= 14; } dx += d.slot * 19; }
+    el.style.transform = `translate(${(p.x + 1) / 2 * r.width + dx}px,${(1 - p.y) / 2 * r.height + dy}px) translate(-50%,-50%)`; el.style.display = p.z > 1 ? 'none' : '';
+  });
 }
+dimsEl.addEventListener('pointerdown', e => e.stopPropagation());
 dimsEl.addEventListener('click', e => {
+  const del = e.target.closest('[data-dimdel]');
+  if (del) { const d = DIMS[+del.dataset.dimdel], f = d && feat(d.sk); if (f) commit(() => { f.cons = f.cons.filter(k => k.id !== d.kid); }); return; }
   const b = e.target.closest('[data-dim]'); if (!b) return; const d = DIMS[+b.dataset.dim]; if (!d) return;
-  const inp = document.createElement('input'); inp.className = 'dimedit'; inp.value = d.text.replace(/^[⌀R]/, ''); inp.inputMode = 'decimal';
+  if (d.kind === 'cg') { S.con = S.con?.id === d.kid ? null : { sk: d.sk, id: d.kid }; S.sel = []; refresh(); return; }
+  const f = feat(d.sk), k0 = d.kind === 'dim' ? f.cons.find(k => k.id === d.kid) : d.nk; if (!k0) return;
+  const inp = document.createElement('input'); inp.className = 'dimedit'; inp.inputMode = 'decimal';
+  inp.value = k0.t === 'rad' && k0.dia ? fmt(2 * k0.v) : fmt(k0.v);
   b.replaceWith(inp); inp.style.transform = b.style.transform; inp.focus(); inp.select();
   let done = false;
   const fin = ok => {
-    if (done) return; done = true; const v = num(inp.value);
-    if (ok && v > 0) { const f = feat(d.sk), c = f.curves.find(x => x.id === d.c); commit(() => { if (d.kind === 'len') { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'len')); f.cons.push({ t: 'len', c: c.id, v }); solve(f, new Set([c.a])); } else { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f.cons.push({ t: 'rad', c: c.id, v: d.kind === 'dia' ? v / 2 : v }); solve(f); } }); }
-    else renderDims();
+    if (done) return; done = true; let v = evalExpr(inp.value);
+    if (!ok || !isFinite(v)) return renderDims();
+    if (k0.t === 'rad' && k0.dia) v /= 2;
+    if (!(v > 0) || (k0.t === 'ang' && v >= 180)) { toast('Misura non valida'); return renderDims(); }
+    const err = tryEdit(f, () => {
+      if (d.kind === 'dim') return setDimValue(f, f.cons.find(k => k.id === d.kid), v);
+      const nk = { ...d.nk, v }; if (nk.dia === undefined) delete nk.dia; return addConstraint(f, newCon(nk.t, nk), new Set(dimKeep(f, nk)));
+    });
+    if (err) { toast(err); renderDims(); }
   };
   inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); });
   inp.addEventListener('blur', () => fin(true));
@@ -1487,7 +1996,7 @@ function exportSTL(ids) {
 }
 function loadDoc(d, msg) {
   if (!d || !Array.isArray(d.feats)) return toast('File non valido');
-  DOC = { ...blankDoc(), ...d }; UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
+  DOC = { ...blankDoc(), ...d }; DOC.feats.forEach(migrateSketch); UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
   $('#pname').value = DOC.name; changed(); fitView(); if (msg) toast(msg);
 }
 $('#bNew').onclick = () => { if (DOC.feats.length && !confirm('Iniziare un nuovo progetto? Quello attuale verrà sostituito (salvalo prima con «Salva»).')) return; loadDoc(blankDoc(), 'Nuovo progetto'); };
@@ -1530,7 +2039,7 @@ function loop() {
   if (dirty) { dirty = false; scaleArrow(); positionDims(); if (DR.label && S.tool !== 'select' && DR.cur) showDimIn(DR.label, DR.P || DR.cur.P); renderer.render(scene, camera); }
 }
 resize(); loop();
-{ const d = store.get('f3v2doc', null); if (d && Array.isArray(d.feats)) DOC = { ...blankDoc(), ...d }; $('#pname').value = DOC.name; }
+{ const d = store.get('f3v2doc', null); if (d && Array.isArray(d.feats)) { DOC = { ...blankDoc(), ...d }; DOC.feats.forEach(migrateSketch); } $('#pname').value = DOC.name; }
 renderPanel(); renderHistory(); renderItems();
 import('manifold-3d').then(m => m.default(mfOpts())).then(w => {
   w.setup(); MF = w; $('#loading').hidden = true;

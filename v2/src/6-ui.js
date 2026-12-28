@@ -72,19 +72,24 @@ addEventListener('pointerup', e => {
 canvas.addEventListener('dblclick', e => e.preventDefault());
 canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (S.tool !== 'select' && DR.pts.length && !down?.moved) endChain(); });
 
-/* trascinare punti e linee dello schizzo: i vincoli tengono la forma, i corpi si aggiornano subito */
+/* trascinare punti e linee dello schizzo: il risolutore tiene i vincoli, si muove ciò che è libero; i corpi si aggiornano subito */
 function skDrag(e, dr) {
   setRay(e); const hp = rayPlane(dr.P); if (!hp) return;
   const q = toL(dr.P, hp.w), st = niceStep(pxAt(hp.t) * 3), sq = [r6(Math.round(q[0] / st) * st), r6(Math.round(q[1] / st) * st)];
   live(() => {
-    const f = dr.f, it = dr.it, O = dr.orig;
-    f.pts = JSON.parse(JSON.stringify(O.pts)); for (const c of f.curves) { const oc = O.curves.find(x => x.id === c.id); if (oc) Object.assign(c, JSON.parse(JSON.stringify(oc))); }
-    if (!dr.q0) { dr.q0 = q; }
-    if (it.k === 'pt') { f.pts[it.p] = sq; solve(f, new Set([it.p])); return; }
-    const c = f.curves.find(x => x.id === it.c); if (!c) return;
-    if (c.t === 'line') { const dx = sq[0] - Math.round(dr.q0[0] / st) * st, dy = sq[1] - Math.round(dr.q0[1] / st) * st; for (const k of ['a', 'b']) { const p = O.pts[c[k]]; f.pts[c[k]] = [r6(p[0] + dx), r6(p[1] + dy)]; } solve(f, new Set([c.a, c.b])); }
-    else if (c.t === 'circle') { const o = f.pts[c.o]; c.r = r6(Math.max(0.05, Math.round(dist2(o, q) / st) * st)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = c.r; }
-    else if (c.t === 'arc') { c.k = r6(bulge3(f.pts[c.a], f.pts[c.b], q)); const k = f.cons.find(k => k.t === 'rad' && k.c === c.id); if (k) k.v = r6(curveMeasure(f, c)); }
+    const f = dr.f, it = dr.it, O = dr.orig, L = dr.last || O;
+    const restore = src => { f.pts = JSON.parse(JSON.stringify(src.pts)); for (const c of f.curves) { const oc = src.curves.find(x => x.id === c.id); if (oc) Object.assign(c, JSON.parse(JSON.stringify(oc))); } };
+    restore(L); if (!dr.q0) dr.q0 = sq;
+    const keep = new Set();
+    if (it.k === 'pt') { f.pts[it.p] = sq; keep.add(it.p); }
+    else {
+      const c = f.curves.find(x => x.id === it.c); if (!c) return;
+      if (c.t === 'line') { const dx = sq[0] - dr.q0[0], dy = sq[1] - dr.q0[1]; for (const k of ['a', 'b']) { const p = O.pts[c[k]]; f.pts[c[k]] = [r6(p[0] + dx), r6(p[1] + dy)]; keep.add(c[k]); } }
+      else if (c.t === 'circle') { c.r = r6(Math.max(0.05, Math.round(dist2(f.pts[c.o], q) / st) * st)); keep.add(c.id); }
+      else { const o = f.pts[c.o], r = Math.max(0.05, Math.round(dist2(o, q) / st) * st); for (const k of ['a', 'b']) { const p = f.pts[c[k]], l = dist2(o, p) || 1; f.pts[c[k]] = [r6(o[0] + (p[0] - o[0]) / l * r), r6(o[1] + (p[1] - o[1]) / l * r)]; keep.add(c[k]); } }
+    }
+    const res = solveSketch(f, { keep });
+    if (res.ok) dr.last = JSON.parse(JSON.stringify({ pts: f.pts, curves: f.curves })); else restore(L);
   });
 }
 
@@ -99,6 +104,7 @@ function renderPanel() {
   else if (S.tool !== 'select') h = drawPanel();
   else if (S.active && feat(S.active)) h = extrudePanel(feat(S.active));
   else if (S.feat && feat(S.feat)) h = featPanel(feat(S.feat));
+  else if (S.con && feat(S.con.sk)?.cons.some(k => k.id === S.con.id)) { const f = feat(S.con.sk); h = conPanel(f, f.cons.find(k => k.id === S.con.id)); }
   else if (!S.sel.length) h = idlePanel();
   else { const k = S.sel[0].k; h = k === 'reg' ? regPanel() : k === 'face' ? facePanel() : k === 'body' ? bodyPanel() : sketchItemPanel(); }
   ctx.innerHTML = h;
@@ -114,7 +120,7 @@ function idlePanel() {
 }
 function drawPanel() {
   const hints = {
-    line: 'Clic per ogni punto. Clic sul primo punto per chiudere, Esc o tasto destro per finire. Scrivi un numero per la lunghezza.',
+    line: 'Clic per ogni punto. Clic sul primo punto per chiudere, Esc o tasto destro per finire. Scrivi un numero per la lunghezza. I vincoli (H, V, ⊥, ∥, punto medio, sulla curva) si aggiungono da soli quando compare l\'etichetta viola.',
     rect: 'Clic su un angolo e poi sull\'angolo opposto. Scrivi «40x20» per le misure.',
     circle: 'Clic sul centro e poi sul bordo. Scrivi un numero per il diametro.',
     arc: 'Clic sull\'inizio, sulla fine e poi su un punto dell\'arco.',
@@ -152,20 +158,70 @@ function bodyPanel() {
   ${ids.length > 1 ? `<h4>Booleane (il primo scelto è il principale)</h4><div class="row">${btn('b-union', 'Unisci')}${btn('b-sub', 'Sottrai')}${btn('b-isect', 'Interseca')}</div>` : ''}
   <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
 }
-function sketchItemPanel() {
-  const f = feat(S.sel[0].sk); if (!f) return '';
+/* stato di definizione dello schizzo (verde = tutto bloccato, blu = ancora libero) */
+function dofHtml(f) {
+  const di = dofInfo(f), all = Object.keys(f.pts).length;
+  if (di.bad) return `<div class="dof bad"><b></b>Vincoli in conflitto: annulla l'ultima modifica</div>`;
+  return di.dof === 0 ? `<div class="dof ok"><b></b>Schizzo completamente definito</div>`
+    : `<div class="dof"><b></b>${di.detP.size - 1} di ${all} punti bloccati · ancora ${di.dof} ${di.dof === 1 ? 'grado' : 'gradi'} di libertà</div>`;
+}
+/* elementi scelti nello schizzo */
+function skSelParts() {
+  const f = feat(S.sel[0]?.sk); if (!f) return null;
   const crvs = S.sel.filter(s => s.k === 'crv').map(s => f.curves.find(c => c.id === s.c)).filter(Boolean);
   const pts = S.sel.filter(s => s.k === 'pt').map(s => s.p).filter(p => f.pts[p]);
-  let h = `<h3>${crvs.length + pts.length > 1 ? (crvs.length + pts.length) + ' elementi' : crvs[0] ? { line: 'Linea', circle: 'Cerchio', arc: 'Arco' }[crvs[0].t] : 'Punto'}</h3><p class="sub">${esc(f.name)}</p>`;
-  if (crvs.length === 1 && !pts.length) {
-    const c = crvs[0], m = curveMeasure(f, c), has = t => f.cons.some(k => k.c === c.id && k.t === t);
-    if (c.t === 'line') h += `<div class="grid2">${fld('len', 'Lunghezza (mm)', fmt(m))}</div><h4>Vincoli</h4><div class="row">${btn('con-h', 'Orizzontale', has('h') ? 'on' : '')}${btn('con-v', 'Verticale', has('v') ? 'on' : '')}${has('len') ? btn('con-len', 'Libera la lunghezza') : ''}</div>`;
-    if (c.t === 'circle') h += `<div class="grid2">${fld('dia', 'Diametro (mm)', fmt(2 * m))}</div>`;
-    if (c.t === 'arc') h += `<div class="grid2">${fld('rad', 'Raggio (mm)', fmt(m))}</div>`;
+  return { f, crvs, pts, L: crvs.filter(c => c.t === 'line'), R: crvs.filter(c => c.t !== 'line') };
+}
+/* vincoli proponibili per la selezione: [azione, etichetta, già presente] */
+function conOptions(sp) {
+  const { f, crvs, pts, L, R } = sp, n = crvs.length + pts.length, out = [];
+  const has = (t, test) => f.cons.some(k => k.t === t && test(k));
+  const pair = (k, a, b) => (k.c === a && k.d === b) || (k.c === b && k.d === a);
+  if (L.length === n && n >= 1) {
+    out.push(['h', 'Orizzontale', L.every(c => has('h', k => k.c === c.id))], ['v', 'Verticale', L.every(c => has('v', k => k.c === c.id))]);
+    if (n >= 2) out.push(['eq', 'Uguali', false]);
+    if (n === 2) out.push(['par', 'Parallele', has('par', k => pair(k, L[0].id, L[1].id))], ['perp', 'Perpendicolari', has('perp', k => pair(k, L[0].id, L[1].id))]);
   }
-  if (pts.length === 1 && !crvs.length) { const p = f.pts[pts[0]]; h += `<div class="grid2">${fld('px', 'X', fmt(p[0]))}${fld('py', 'Y', fmt(p[1]))}</div>`; }
-  h += `<p class="hint">Trascina punti e linee per modificarli: i corpi si aggiornano.</p><div class="row">${btn('delsk', 'Elimina (Canc)', 'red')}${btn('allreg', 'Profili dello schizzo')}</div>`;
+  if (R.length === n && n >= 2) { out.push(['eq', 'Stesso raggio', false]); if (n === 2) out.push(['conc', 'Concentrici', false], ['tan', 'Tangenti', false]); }
+  if (n === 2 && L.length === 1 && R.length === 1) out.push(['tan', 'Tangente', false]);
+  if (pts.length === n && n === 2) out.push(['coi', 'Unisci i punti', false], ['hp', 'Allineati in orizzontale', false], ['vp', 'Allineati in verticale', false]);
+  if (pts.length === 1 && n === 2 && L.length === 1) out.push(['on', 'Sulla linea', false], ['mid', 'Punto medio', false]);
+  if (pts.length === 1 && n === 2 && R.length === 1) out.push(['on', 'Sulla curva', false], ['ctr', 'Al centro', false]);
+  if (pts.length === 1 && n === 1) out.push(['fix', 'Fissa il punto', has('fix', k => k.p === pts[0])], ['org', 'Sull\'origine', has('coi', k => k.p === pts[0] && k.q === 'O')]);
+  return out;
+}
+function sketchItemPanel() {
+  const sp = skSelParts(); if (!sp) return ''; const { f, crvs, pts, L, R } = sp, n = crvs.length + pts.length;
+  let h = `<h3>${n > 1 ? n + ' elementi' : crvs[0] ? { line: 'Linea', circle: 'Cerchio', arc: 'Arco' }[crvs[0].t] : 'Punto'}</h3><p class="sub">${esc(f.name)}</p>${dofHtml(f)}`;
+  const q = (t, test) => f.cons.find(k => k.t === t && test(k));
+  const dimFld = (t, label, cur, test, extra = '') => fld('dm-' + t, label + (q(t, test) ? ' 🔒' : ''), fmt(cur), extra);
+  let flds = '';
+  if (n === 1 && crvs.length === 1) {
+    const c = crvs[0], m = curveMeasure(f, c);
+    if (c.t === 'line') flds = dimFld('len', 'Lunghezza (mm)', m, k => k.c === c.id);
+    if (c.t === 'circle') flds = dimFld('dia', 'Diametro (mm)', 2 * m, k => k.t === 'rad' && k.c === c.id);
+    if (c.t === 'arc') flds = dimFld('rad', 'Raggio (mm)', m, k => k.c === c.id);
+  }
+  if (n === 1 && pts.length === 1) { const p = f.pts[pts[0]]; flds = fld('px', 'X', fmt(p[0])) + fld('py', 'Y', fmt(p[1])); }
+  if (n === 2 && pts.length === 2) {
+    const [a, b] = pts.map(p => f.pts[p]), pq = k => (k.p === pts[0] && k.q === pts[1]) || (k.p === pts[1] && k.q === pts[0]);
+    flds = dimFld('dist', 'Distanza', dist2(a, b), pq) + dimFld('hdist', 'Dist. orizzontale', Math.abs(b[0] - a[0]), pq) + dimFld('vdist', 'Dist. verticale', Math.abs(b[1] - a[1]), pq);
+  }
+  if (n === 2 && pts.length === 1 && L.length === 1) { const m = dimMeasure(f, { t: 'pld', p: pts[0], c: L[0].id }); flds = dimFld('pld', 'Distanza dalla linea', m.v, k => k.p === pts[0] && k.c === L[0].id); }
+  if (n === 2 && L.length === 2) { const m = dimMeasure(f, { t: 'ang', c: L[0].id, d: L[1].id, s: 1 }); flds = dimFld('ang', 'Angolo (°)', m.v, k => (k.c === L[0].id && k.d === L[1].id) || (k.c === L[1].id && k.d === L[0].id)); }
+  if (n === 2 && R.length === 2 && !pts.length) { const o1 = f.pts[R[0].o], o2 = f.pts[R[1].o]; flds = fld('dm-cdist', 'Distanza tra i centri', fmt(dist2(o1, o2))); }
+  if (flds) h += `<div class="grid2">${flds}</div><p class="hint">Scrivi una misura per bloccarla (anche 40/2+5). Le misure bloccate comandano la forma.</p>`;
+  const opts = conOptions(sp);
+  if (opts.length) h += `<h4>Vincoli</h4><div class="row">${opts.map(([t, lab, on]) => btn('con-' + t, lab, on ? 'on' : '')).join('')}</div>`;
+  /* vincoli già presenti sugli elementi scelti */
+  const ids = new Set([...crvs.map(c => c.id), ...pts]), mine = f.cons.filter(k => [k.c, k.d, k.p, k.q].some(x => x !== undefined && ids.has(x)));
+  if (mine.length) h += `<h4>Vincoli presenti</h4><div class="conl">${mine.map(k => `<span>${esc(CDEF[k.t]?.[0] || k.t)}${isDim(k) ? ' ' + esc(dimText(f, k)) : ''}<button data-cdel="${k.id}" title="Togli">×</button></span>`).join('')}</div>`;
+  h += `<p class="hint">Trascina punti e linee: si muove solo ciò che i vincoli lasciano libero.</p><div class="row">${btn('delsk', 'Elimina (Canc)', 'red')}${btn('allreg', 'Profili dello schizzo')}</div>`;
   return h;
+}
+/* pannello di un vincolo scelto dal suo simbolo */
+function conPanel(f, k) {
+  return `<h3>Vincolo: ${esc(CDEF[k.t]?.[0] || k.t)}</h3><p class="sub">${esc(f.name)}</p>${dofHtml(f)}<div class="row">${btn('condel', 'Togli il vincolo (Canc)', 'red')}${btn('conok', 'Chiudi')}</div>`;
 }
 function extrudePanel(f) {
   const err = MOD.errs[f.id];
@@ -179,7 +235,7 @@ const btnOp = (k, l, on, cur) => `<button data-op="${k}" class="${on ? 'on' : cu
 function featPanel(f) {
   const err = MOD.errs[f.id];
   let h = `<h3>${esc(f.name)}</h3><p class="sub">${LABEL[f.type]}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p><div class="fld"><label>Nome</label><input data-f="fname" value="${esc(f.name)}"></div>`;
-  if (f.type === 'sketch') h += `<p class="hint">${f.curves.length} curve · ${evalSketch(f).regions.length} profili${f.attach ? ' · segue la faccia su cui è disegnato' : ''}</p><div class="row">${btn('skedit', 'Modifica')}${btn('allreg', 'Profili')}${btn('skhide', DOC.hid[f.id] ? 'Mostra' : 'Nascondi')}</div>`;
+  if (f.type === 'sketch') h += (f.curves.length ? dofHtml(f) : '') + `<p class="hint">${f.cons.length} vincoli · ${f.curves.length} curve · ${evalSketch(f).regions.length} profili${f.attach ? ' · segue la faccia su cui è disegnato' : ''}</p><div class="row">${btn('skedit', 'Modifica')}${btn('allreg', 'Profili')}${btn('skhide', DOC.hid[f.id] ? 'Mostra' : 'Nascondi')}</div>`;
   if (f.type === 'move') { const M = new THREE.Matrix4().fromArray(f.m), t = V3().setFromMatrixPosition(M); h += `<p class="hint">Spostamento ${fmt(t.x)}, ${fmt(t.y)}, ${fmt(t.z)} mm di ${f.bodies.length} corp${f.bodies.length === 1 ? 'o' : 'i'}</p>`; }
   if (f.type === 'bool') h += `<p class="hint">${{ union: 'Unione', sub: 'Sottrazione', isect: 'Intersezione' }[f.kind]} su ${esc(bodyProps(f.target).name)}</p>`;
   h += `<div class="row" style="margin-top:8px">${btn('delfeat', 'Elimina passo', 'red')}</div><p class="hint">I passi successivi si ricalcolano da soli.</p>`;
@@ -187,6 +243,7 @@ function featPanel(f) {
 }
 ctx.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.cdel) { const f = feat(S.sel[0]?.sk); if (f) commit(() => { f.cons = f.cons.filter(k => k.id !== t.dataset.cdel); }); return; }
   if (t.dataset.tool) return setTool(t.dataset.tool);
   if (t.dataset.base !== undefined) { S.base = t.dataset.base || null; endChain(); renderPanel(); return; }
   if (t.dataset.gm) { S.gmode = t.dataset.gm; tc.setMode(S.gmode); renderPanel(); return; }
@@ -216,11 +273,13 @@ function action(a) {
     case 'hide': commit(() => { for (const id of selBodies()) DOC.hid[id] = true; }); clearSel(); refresh(); break;
     case 'stlsel': exportSTL(selBodies()); break;
     case 'del': case 'delsk': deleteSel(); break;
-    case 'con-h': case 'con-v': case 'con-len': { const c = S.sel[0].c, t = a.slice(4); commit(() => { const i = f0.cons.findIndex(k => k.c === c && k.t === t); if (i >= 0) f0.cons.splice(i, 1); else { f0.cons = f0.cons.filter(k => !(k.c === c && (k.t === 'h' || k.t === 'v'))); f0.cons.push({ t, c }); solve(f0, new Set([f0.curves.find(x => x.id === c).a])); } }); break; }
+    case 'condel': { const f = feat(S.con.sk), id = S.con.id; commit(() => { f.cons = f.cons.filter(k => k.id !== id); }); S.con = null; refresh(); break; }
+    case 'conok': S.con = null; refresh(); break;
+    default: if (a.startsWith('con-')) applyCon(a.slice(4));
   }
 }
 function field(k, val) {
-  const v = num(val), f0 = S.sel[0]?.sk && feat(S.sel[0].sk);
+  const v = isFinite(evalExpr(val)) ? evalExpr(val) : num(val), f0 = S.sel[0]?.sk && feat(S.sel[0].sk);
   if (k === 'sides') { if (v >= 3) S.sides = Math.round(v); return; }
   if (k === 'bname') { const id = selBodies()[0]; commit(() => { DOC.props[id] = { ...bodyProps(id), name: val.trim() || 'Corpo' }; }); return; }
   if (k === 'fname') { const f = feat(S.feat); commit(() => { f.name = val.trim() || f.name; }); return; }
@@ -228,14 +287,77 @@ function field(k, val) {
   if (!isFinite(v)) { renderPanel(); return; }
   if (k === 'ed') { const f = feat(S.active); if (Math.abs(v) < 1e-6) return; commit(() => { f.d = v; resolveOp(f); opChanged(f); }); return; }
   if (!f0) return;
-  const c = f0.curves.find(x => x.id === S.sel[0].c);
-  commit(() => {
-    if (k === 'len' && c && v > 0) { f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'len')); f0.cons.push({ t: 'len', c: c.id, v }); solve(f0, new Set([c.a])); }
-    if ((k === 'dia' || k === 'rad') && c && v > 0) { const r = k === 'dia' ? v / 2 : v; f0.cons = f0.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f0.cons.push({ t: 'rad', c: c.id, v: r }); solve(f0); }
-    if ((k === 'px' || k === 'py')) { const p = S.sel[0].p; f0.pts[p][k === 'px' ? 0 : 1] = v; solve(f0, new Set([p])); }
+  if (k.startsWith('dm-')) { if (!(v >= 0)) return renderPanel(); return setSelDim(k.slice(3), v); }
+  if (k === 'px' || k === 'py') {
+    const p = S.sel[0].p, i = k === 'px' ? 0 : 1, fx = f0.cons.find(x => x.t === 'fix' && x.p === p);
+    const err = tryEdit(f0, () => { f0.pts[p][i] = v; if (fx) fx.v[i] = v; return solveSketch(f0, { keep: new Set([p]) }).ok ? null : 'Il punto non può andare lì con i vincoli attuali'; });
+    if (err) toast(err);
+  }
+}
+/* modifica dello schizzo con annulla: se fn restituisce un errore tutto torna com'era e non entra nella cronologia */
+function tryEdit(f, fn) {
+  const before = snapDoc(), keep = JSON.stringify({ pts: f.pts, curves: f.curves, cons: f.cons });
+  const err = fn();
+  if (err) { Object.assign(f, JSON.parse(keep)); renderPanel(); return err; }
+  UNDO.push(before); if (UNDO.length > 120) UNDO.shift(); REDO.length = 0; changed(); return null;
+}
+/* quota sugli elementi scelti: esiste → cambia il valore, altrimenti la crea */
+function setSelDim(t, v) {
+  const sp = skSelParts(); if (!sp) return; const { f, crvs, pts, L, R } = sp; let k = null, nk = null;
+  const pq = x => (x.p === pts[0] && x.q === pts[1]) || (x.p === pts[1] && x.q === pts[0]);
+  if (t === 'len') { k = f.cons.find(x => x.t === 'len' && x.c === L[0].id); nk = { c: L[0].id }; }
+  if (t === 'dia' || t === 'rad') { k = f.cons.find(x => x.t === 'rad' && x.c === crvs[0].id); nk = { c: crvs[0].id, dia: t === 'dia' ? 1 : undefined }; if (t === 'dia') v /= 2; t = 'rad'; }
+  if (t === 'dist') { k = f.cons.find(x => x.t === 'dist' && pq(x)); nk = { p: pts[0], q: pts[1] }; }
+  if (t === 'hdist' || t === 'vdist') { k = f.cons.find(x => x.t === t && pq(x)); const m = dimMeasure(f, { t, p: pts[0], q: pts[1], s: 1 }); nk = { p: pts[0], q: pts[1], s: m.s }; }
+  if (t === 'pld') { k = f.cons.find(x => x.t === 'pld' && x.p === pts[0] && x.c === L[0].id); nk = { p: pts[0], c: L[0].id, s: dimMeasure(f, { t, p: pts[0], c: L[0].id, s: 1 }).s }; }
+  if (t === 'ang') { k = f.cons.find(x => x.t === 'ang' && ((x.c === L[0].id && x.d === L[1].id) || (x.c === L[1].id && x.d === L[0].id))); nk = { c: L[0].id, d: L[1].id, s: dimMeasure(f, { t, c: L[0].id, d: L[1].id, s: 1 }).s }; }
+  if (t === 'cdist') { t = 'dist'; const a = R[0].o, b = R[1].o; k = f.cons.find(x => x.t === 'dist' && ((x.p === a && x.q === b) || (x.p === b && x.q === a))); nk = { p: a, q: b }; }
+  if (t === 'ang' && !(v > 0 && v < 180)) return toast('L\'angolo va tra 0 e 180°'), renderPanel();
+  if (t !== 'ang' && t !== 'hdist' && t !== 'vdist' && t !== 'pld' && !(v > 0)) return toast('La misura deve essere maggiore di zero'), renderPanel();
+  const err = tryEdit(f, () => {
+    if (k) { const id = k.id; return setDimValue(f, f.cons.find(x => x.id === id), v); }
+    for (const x in nk) if (nk[x] === undefined) delete nk[x];
+    return addConstraint(f, newCon(t, { ...nk, v }), new Set(dimKeep(f, { t, ...nk })));
   });
+  if (err) toast(err);
+}
+/* vincolo geometrico sugli elementi scelti */
+function applyCon(t) {
+  const sp = skSelParts(); if (!sp) return; const { f, crvs, pts, L, R } = sp;
+  const keepAll = new Set(crvs.length ? [crvs[0].a, crvs[0].b, crvs[0].o, crvs[0].id].filter(Boolean) : [pts[0]]);
+  /* vincolo già presente (pulsante acceso) → si toglie */
+  const isPair = k => crvs.length === 2 && ((k.c === crvs[0].id && k.d === crvs[1].id) || (k.c === crvs[1].id && k.d === crvs[0].id));
+  const off = (t === 'h' || t === 'v') && L.length && L.every(c => f.cons.some(k => k.t === t && k.c === c.id)) ? k => k.t === t && L.some(c => c.id === k.c)
+    : (t === 'par' || t === 'perp') && f.cons.some(k => k.t === t && isPair(k)) ? k => k.t === t && isPair(k)
+    : t === 'fix' && f.cons.some(k => k.t === 'fix' && k.p === pts[0]) ? k => k.t === 'fix' && k.p === pts[0]
+    : t === 'org' && f.cons.some(k => k.t === 'coi' && k.p === pts[0] && k.q === 'O') ? k => k.t === 'coi' && k.p === pts[0] && k.q === 'O' : null;
+  if (off) { commit(() => { f.cons = f.cons.filter(k => !off(k)); }); return; }
+  const err = tryEdit(f, () => {
+    const add = (tt, o) => addConstraint(f, newCon(tt, o), keepAll);
+    if (t === 'h' || t === 'v') { for (const c of L) { f.cons = f.cons.filter(k => !(k.c === c.id && (k.t === 'h' || k.t === 'v'))); const e = add(t, { c: c.id }); if (e) return e; } return null; }
+    if (t === 'eq') { for (let i = 1; i < crvs.length; i++) { const e = add('eq', { c: crvs[0].id, d: crvs[i].id }); if (e) return e; } return null; }
+    if (t === 'par' || t === 'perp') return add(t, { c: L[0].id, d: L[1].id });
+    if (t === 'conc') return add('conc', { c: R[0].id, d: R[1].id });
+    if (t === 'tan') {
+      const [c, d] = L.length ? [L[0], R[0]] : R, sys = sysOf(f);
+      let s0 = 1;
+      if (c.t === 'line') { const r = residual({ t: 'pld', p: d.o, c: c.id, s: 1, v: 0 }, sys, sys.X)[0]; s0 = r < 0 ? -1 : 1; }
+      else { const dd = dist2(f.pts[c.o], f.pts[d.o]), r1 = curveMeasure(f, c), r2 = curveMeasure(f, d); s0 = Math.abs(dd - (r1 + r2)) <= Math.abs(dd - Math.abs(r1 - r2)) ? 1 : -1; }
+      return add('tan', { c: c.id, d: d.id, s: s0 });
+    }
+    if (t === 'coi') { const [a, b] = pts; mergePoints(f, a, b); return solveSketch(f, { keep: new Set([a]) }).ok ? null : 'I due punti non possono coincidere con i vincoli attuali'; }
+    if (t === 'ctr') { const o = R[0].o; mergePoints(f, o, pts[0]); return solveSketch(f, { keep: new Set([o]) }).ok ? null : 'Non riesco a portare il punto al centro'; }
+    if (t === 'hp' || t === 'vp') return addConstraint(f, newCon(t, { p: pts[0], q: pts[1] }), new Set([pts[0]]));
+    if (t === 'on' || t === 'mid') return addConstraint(f, newCon(t, { p: pts[0], c: crvs[0].id }), new Set([crvs[0].a, crvs[0].b, crvs[0].o].filter(Boolean)));
+    if (t === 'fix') { f.cons.push(newCon('fix', { p: pts[0], v: f.pts[pts[0]].slice() })); return null; }
+    if (t === 'org') return addConstraint(f, newCon('coi', { p: pts[0], q: 'O' }), new Set());
+    return null;
+  });
+  if (err) toast(err);
+  else if (t === 'coi' || t === 'ctr') { S.sel = S.sel.filter(it => it.k !== 'pt' || feat(it.sk).pts[it.p]); refresh(); }
 }
 function deleteSel() {
+  if (S.con) { action('condel'); return; }
   if (S.active) { action('delfeat'); return; }
   if (S.feat) { action('delfeat'); return; }
   const it = S.sel[0]; if (!it) return;
@@ -286,40 +408,64 @@ $('#itemsList').addEventListener('click', e => {
 $('#bItems').onclick = () => { $('#items').hidden = !$('#items').hidden; $('#bItems').classList.toggle('on', !$('#items').hidden); store.set('f3v2items', !$('#items').hidden); renderItems(); };
 if (store.get('f3v2items', true)) { $('#items').hidden = false; $('#bItems').classList.add('on'); }
 
-/* ============ quote dello schizzo (clic per modificare) ============ */
+/* ============ quote e simboli dei vincoli dello schizzo (clic per modificare) ============ */
 const dimsEl = $('#dims'); let DIMS = [];
 function renderDims() {
   DIMS = []; const f = S.cur && feat(S.cur), P = f && skPlaneOf(f.id);
-  if (f && P && S.tool === 'select' && !DOC.hid[f.id]) {
-    const selC = new Set(S.sel.filter(s => s.k === 'crv' && s.sk === f.id).map(s => s.c));
-    for (const c of f.curves) {
-      const con = f.cons.find(k => k.c === c.id && (k.t === 'len' || k.t === 'rad')), on = selC.has(c.id);
-      if (!con && !on) continue;
-      const m = curveMeasure(f, c); let at, text, kind;
-      if (c.t === 'line') { const a = f.pts[c.a], b = f.pts[c.b], l = Math.max(1e-9, dist2(a, b)); at = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / l * 0.001, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * 0.001]; text = fmt(m); kind = 'len'; }
-      else if (c.t === 'circle') { const o = f.pts[c.o]; at = [o[0] + c.r * 0.7071, o[1] + c.r * 0.7071]; text = '⌀' + fmt(2 * m); kind = 'dia'; }
-      else { const g = arcInfo(f.pts[c.a], f.pts[c.b], c.k); if (!g) continue; const t = g.a0 + g.th / 2; at = [g.c[0] + g.r * Math.cos(t), g.c[1] + g.r * Math.sin(t)]; text = 'R' + fmt(m); kind = 'rad'; }
-      DIMS.push({ w: toW(P, ...at), text, kind, c: c.id, fixed: !!con, sk: f.id });
+  /* con un profilo scelto o durante l'estrusione quote e simboli si nascondono: non coprono la freccia */
+  if (f && P && S.tool === 'select' && !DOC.hid[f.id] && !S.active && !S.sel.some(s => s.k === 'reg')) {
+    const W = at => toW(P, ...at);
+    /* quote che comandano (arancioni) */
+    const dirW = (at, d) => d && W([at[0] + d[0], at[1] + d[1]]);
+    for (const k of f.cons) if (isDim(k)) { const G = dimGeom(f, k); if (G) DIMS.push({ w: W(G.at), dw: dirW(G.at, G.dir), px: 12, text: dimText(f, k), kind: 'dim', kid: k.id, sk: f.id }); }
+    /* misure delle linee/curve scelte non ancora bloccate (tratteggiate): clic per bloccarle */
+    for (const s of S.sel) if (s.k === 'crv' && s.sk === f.id) {
+      const c = f.curves.find(x => x.id === s.c); if (!c) continue;
+      const t = c.t === 'line' ? 'len' : 'rad'; if (f.cons.some(k => k.t === t && k.c === c.id)) continue;
+      const k = { t, c: c.id, v: curveMeasure(f, c), dia: c.t === 'circle' ? 1 : undefined }, G = dimGeom(f, k); if (G) DIMS.push({ w: W(G.at), dw: dirW(G.at, G.dir), px: 12, text: dimText(f, k), kind: 'drv', nk: k, sk: f.id });
     }
+    /* simboli dei vincoli geometrici, impilati se cadono nello stesso punto */
+    const slots = new Map();
+    for (const g of conGlyphs(f)) { const key = g.at.map(v => v.toFixed(3)).join(); const n = slots.get(key) || 0; slots.set(key, n + 1); DIMS.push({ w: W(g.at), dw: dirW(g.at, g.dir), px: 15, text: g.txt, kind: 'cg', kid: g.id, sk: f.id, slot: n, pt: g.pt }); }
   }
-  dimsEl.innerHTML = DIMS.map((d, i) => `<button class="dim ${d.fixed ? 'fix' : ''}" data-dim="${i}" title="${d.fixed ? 'Misura bloccata: clic per cambiarla' : 'Clic per bloccare questa misura'}">${d.text}</button>`).join('');
+  dimsEl.innerHTML = DIMS.map((d, i) => d.kind === 'cg'
+    ? `<button class="cg ${S.con?.id === d.kid ? 'on' : ''}" data-dim="${i}" title="${esc(CDEF[feat(d.sk).cons.find(k => k.id === d.kid)?.t]?.[0] || '')} · clic per sceglierlo">${esc(d.text)}</button>`
+    : `<button class="dim ${d.kind === 'dim' ? 'fix' : 'drv'}" data-dim="${i}" title="${d.kind === 'dim' ? 'Quota: clic per cambiarla' : 'Clic per bloccare questa misura'}">${esc(d.text)}${d.kind === 'dim' ? '<span class="x" data-dimdel="' + i + '" title="Togli la quota">×</span>' : ''}</button>`).join('');
   positionDims();
 }
 function positionDims() {
   const r = canvas.getBoundingClientRect(), al = $('#arwLbl');
   if (ARW && S.active) { const p = arrow.position.clone().addScaledVector(ARW.N, arrow.scale.x * 1.15).project(camera); al.hidden = false; al.textContent = fmt(ARW.d) + ' mm'; al.style.transform = `translate(${(p.x + 1) / 2 * r.width + 12}px,${(1 - p.y) / 2 * r.height - 10}px)`; } else al.hidden = true;
   if (!DIMS.length) return;
-  DIMS.forEach((d, i) => { const el = dimsEl.children[i]; if (!el) return; const p = d.w.clone().project(camera); el.style.transform = `translate(${(p.x + 1) / 2 * r.width}px,${(1 - p.y) / 2 * r.height}px) translate(-50%,-50%)`; el.style.display = p.z > 1 ? 'none' : ''; });
+  DIMS.forEach((d, i) => {
+    const el = dimsEl.children[i]; if (!el) return; const p = d.w.clone().project(camera);
+    let dx = 0, dy = 0;
+    if (d.dw) { const q = d.dw.clone().project(camera), sx = (q.x - p.x) * r.width, sy = -(q.y - p.y) * r.height, l = Math.hypot(sx, sy); if (l > 1e-6) { dx = sx / l * d.px; dy = sy / l * d.px; } }
+    if (d.kind === 'cg') { if (d.pt) { dx += 12; dy -= 14; } dx += d.slot * 19; }
+    el.style.transform = `translate(${(p.x + 1) / 2 * r.width + dx}px,${(1 - p.y) / 2 * r.height + dy}px) translate(-50%,-50%)`; el.style.display = p.z > 1 ? 'none' : '';
+  });
 }
+dimsEl.addEventListener('pointerdown', e => e.stopPropagation());
 dimsEl.addEventListener('click', e => {
+  const del = e.target.closest('[data-dimdel]');
+  if (del) { const d = DIMS[+del.dataset.dimdel], f = d && feat(d.sk); if (f) commit(() => { f.cons = f.cons.filter(k => k.id !== d.kid); }); return; }
   const b = e.target.closest('[data-dim]'); if (!b) return; const d = DIMS[+b.dataset.dim]; if (!d) return;
-  const inp = document.createElement('input'); inp.className = 'dimedit'; inp.value = d.text.replace(/^[⌀R]/, ''); inp.inputMode = 'decimal';
+  if (d.kind === 'cg') { S.con = S.con?.id === d.kid ? null : { sk: d.sk, id: d.kid }; S.sel = []; refresh(); return; }
+  const f = feat(d.sk), k0 = d.kind === 'dim' ? f.cons.find(k => k.id === d.kid) : d.nk; if (!k0) return;
+  const inp = document.createElement('input'); inp.className = 'dimedit'; inp.inputMode = 'decimal';
+  inp.value = k0.t === 'rad' && k0.dia ? fmt(2 * k0.v) : fmt(k0.v);
   b.replaceWith(inp); inp.style.transform = b.style.transform; inp.focus(); inp.select();
   let done = false;
   const fin = ok => {
-    if (done) return; done = true; const v = num(inp.value);
-    if (ok && v > 0) { const f = feat(d.sk), c = f.curves.find(x => x.id === d.c); commit(() => { if (d.kind === 'len') { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'len')); f.cons.push({ t: 'len', c: c.id, v }); solve(f, new Set([c.a])); } else { f.cons = f.cons.filter(x => !(x.c === c.id && x.t === 'rad')); f.cons.push({ t: 'rad', c: c.id, v: d.kind === 'dia' ? v / 2 : v }); solve(f); } }); }
-    else renderDims();
+    if (done) return; done = true; let v = evalExpr(inp.value);
+    if (!ok || !isFinite(v)) return renderDims();
+    if (k0.t === 'rad' && k0.dia) v /= 2;
+    if (!(v > 0) || (k0.t === 'ang' && v >= 180)) { toast('Misura non valida'); return renderDims(); }
+    const err = tryEdit(f, () => {
+      if (d.kind === 'dim') return setDimValue(f, f.cons.find(k => k.id === d.kid), v);
+      const nk = { ...d.nk, v }; if (nk.dia === undefined) delete nk.dia; return addConstraint(f, newCon(nk.t, nk), new Set(dimKeep(f, nk)));
+    });
+    if (err) { toast(err); renderDims(); }
   };
   inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') fin(true); if (ev.key === 'Escape') fin(false); });
   inp.addEventListener('blur', () => fin(true));
@@ -374,7 +520,7 @@ function exportSTL(ids) {
 }
 function loadDoc(d, msg) {
   if (!d || !Array.isArray(d.feats)) return toast('File non valido');
-  DOC = { ...blankDoc(), ...d }; UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
+  DOC = { ...blankDoc(), ...d }; DOC.feats.forEach(migrateSketch); UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
   $('#pname').value = DOC.name; changed(); fitView(); if (msg) toast(msg);
 }
 $('#bNew').onclick = () => { if (DOC.feats.length && !confirm('Iniziare un nuovo progetto? Quello attuale verrà sostituito (salvalo prima con «Salva»).')) return; loadDoc(blankDoc(), 'Nuovo progetto'); };
@@ -417,7 +563,7 @@ function loop() {
   if (dirty) { dirty = false; scaleArrow(); positionDims(); if (DR.label && S.tool !== 'select' && DR.cur) showDimIn(DR.label, DR.P || DR.cur.P); renderer.render(scene, camera); }
 }
 resize(); loop();
-{ const d = store.get('f3v2doc', null); if (d && Array.isArray(d.feats)) DOC = { ...blankDoc(), ...d }; $('#pname').value = DOC.name; }
+{ const d = store.get('f3v2doc', null); if (d && Array.isArray(d.feats)) { DOC = { ...blankDoc(), ...d }; DOC.feats.forEach(migrateSketch); } $('#pname').value = DOC.name; }
 renderPanel(); renderHistory(); renderItems();
 import('manifold-3d').then(m => m.default(mfOpts())).then(w => {
   w.setup(); MF = w; $('#loading').hidden = true;
