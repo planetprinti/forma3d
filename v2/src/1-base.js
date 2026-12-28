@@ -40,9 +40,15 @@ const snapDoc = () => JSON.stringify(DOC);
 function pushUndo() { UNDO.push(snapDoc()); if (UNDO.length > 120) UNDO.shift(); REDO.length = 0; }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const feat = id => DOC.feats.find(f => f.id === id);
-const LABEL = { sketch: 'Schizzo', extrude: 'Estrusione', move: 'Spostamento', bool: 'Booleana', del: 'Eliminazione' };
+const LABEL = { sketch: 'Schizzo', extrude: 'Estrusione', move: 'Spostamento', bool: 'Booleana', del: 'Eliminazione', fillet: 'Raccordo', chamfer: 'Smusso', shell: 'Guscio', revolve: 'Rivoluzione', mirror: 'Specchio', pattern: 'Serie', split: 'Divisione' };
 function nextName(type) { const base = LABEL[type] || type; let n = DOC.feats.filter(f => f.type === type).length + 1; while (DOC.feats.some(f => f.name === base + ' ' + n)) n++; return base + ' ' + n; }
-function bodyProps(id) { return DOC.props[id] || { name: 'Corpo', color: COLORS[0] }; }
+function bodyProps(id) {
+  if (DOC.props[id]) return DOC.props[id];
+  /* copie di specchio, serie e divisione: «<passo>.<origine>.<etichetta>» → nome e colore dell'originale */
+  const p = String(id).split('.');
+  if (p.length >= 3) { const o = bodyProps(p.slice(1, -1).join('.')), t = p[p.length - 1]; return { name: o.name + (t === 'm' ? ' specchiato' : t === 's' ? ' parte 2' : ' (' + (+t + 1) + ')'), color: o.color }; }
+  return { name: 'Corpo', color: COLORS[0] };
+}
 function newBodyProps(id) {
   let n = Object.keys(DOC.props).length + 1; const names = new Set(Object.values(DOC.props).map(p => p.name));
   while (names.has('Corpo ' + n)) n++;

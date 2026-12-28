@@ -35,6 +35,7 @@ const MAT = {
   edge: LM(0x101215, 1.3), edgeSel: LM(0x4f8cff, 2.2),
   sk: LM(0x9ec2ff, 1.6), skSel: LM(0x4f8cff, 3), skHov: LM(0xd7e6ff, 2.4), skDraw: LM(0xffffff, 1.8, { depthTest: false }),
   skDim: LM(0xf5b342, 1.2, { depthTest: false }), skOk: LM(0x4ade80, 1.8),
+  edgePick: LM(0x4f8cff, 4, { depthTest: false }), axis: LM(0xf5b342, 2.4, { depthTest: false, dashed: true, dashSize: 2, gapSize: 1.2 }), edgeHov: LM(0x93c5fd, 3.4, { depthTest: false }),
   face: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   faceHov: new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   reg: new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
@@ -136,14 +137,32 @@ function faceMesh(id, g, mat) {
   const m = new THREE.Mesh(geo, mat); m.renderOrder = 3; return m;
 }
 const faceGroupOf = it => { const v = VIEW.bodies.get(it.b); return v ? findFace(v.mi, it.n, it.pt) : -1; };
+/* spigolo scelto → catena del corpo com'è ora (-1 se non c'è più) */
+const edgeChainOf = it => { const v = VIEW.bodies.get(it.b); const h = v && findEdge(v.mi, it); return h ? h.ci : -1; };
+function edgeLine(it, mat) {
+  const v = VIEW.bodies.get(it.b), ci = edgeChainOf(it), ch = v && ci >= 0 && edgeChains(v.mi)[ci]; if (!ch) return null;
+  const arr = []; for (let i = 0; i + 1 < ch.P.length; i++) arr.push(...ch.P[i].toArray(), ...ch.P[i + 1].toArray());
+  const l = segLines(arr, mat); l.renderOrder = 6; return l;
+}
 function syncHighlight() {
   clearGroup(hlGroup);
   for (const it of S.sel) {
     if (it.k === 'face') { const g = faceGroupOf(it); const m = g >= 0 && faceMesh(it.b, g, MAT.face); if (m) hlGroup.add(m); }
+    if (it.k === 'edge') { const l = edgeLine(it, MAT.edgePick); if (l) hlGroup.add(l); }
     if (it.k === 'body') { const v = VIEW.bodies.get(it.b); if (v && !DOC.hid[it.b]) { const e = segLines(v.mi.edges, MAT.edgeSel); e.renderOrder = 4; hlGroup.add(e); const m = new THREE.Mesh(v.mi.geo, MAT.faceHov); m.renderOrder = 3; hlGroup.add(m); } }
   }
   const h = S.hover;
   if (h?.k === 'face' && !S.sel.some(s => s.k === 'face' && s.b === h.b && faceGroupOf(s) === h.g)) { const m = faceMesh(h.b, h.g, MAT.faceHov); if (m) hlGroup.add(m); }
+  if (h?.k === 'edge') { const l = edgeLine(h, MAT.edgeHov); if (l) hlGroup.add(l); }
+  /* spigoli e facce del passo in modifica (raccordo, guscio) */
+  const fa = S.active && feat(S.active);
+  if (fa?.type === 'fillet') for (const e of fa.edges) { const l = edgeLine(e, MAT.edgePick); if (l) hlGroup.add(l); }
+  if (fa?.type === 'revolve') { const P = skPlaneOf(fa.src.sk), ax = P && revolveAxis(fa); if (ax) {
+    let a = -1, b = 1; const sk = feat(fa.src.sk);
+    if (fa.axis.c) { const c = sk.curves.find(x => x.id === fa.axis.c); const pa = sk.pts[c.a], pb = sk.pts[c.b], t = p => (p[0] - ax.A[0]) * ax.D[0] + (p[1] - ax.A[1]) * ax.D[1]; a = Math.min(t(pa), t(pb)); b = Math.max(t(pa), t(pb)); }
+    else for (const p of Object.values(sk.pts)) { const t = (p[0] - ax.A[0]) * ax.D[0] + (p[1] - ax.A[1]) * ax.D[1]; a = Math.min(a, t); b = Math.max(b, t); }
+    const W = t => toW(P, ax.A[0] + ax.D[0] * t, ax.A[1] + ax.D[1] * t), l = segLines([...W(a - 2).toArray(), ...W(b + 2).toArray()], MAT.axis); l.renderOrder = 7; hlGroup.add(l);
+  } }
   if (h?.k === 'body') { const v = VIEW.bodies.get(h.b); if (v) { const m = new THREE.Mesh(v.mi.geo, MAT.faceHov); m.renderOrder = 3; hlGroup.add(m); } }
   invalidate();
 }
@@ -176,11 +195,16 @@ function pickAt(e, opts = {}) {
     if (!cand) { const r = findRegion(ev, q); if (r) cand = { k: 'reg', sk: f.id, pt: r.pt, q, area: r.area }; }
     if (cand) { cand.t = hp.t; if (!best || cand.t < best.t - 1e-3 || (Math.abs(cand.t - best.t) < 1e-3 && (best.k === 'reg' && cand.k !== 'reg' || (cand.area ?? 0) < (best.area ?? Infinity)))) best = cand; }
   }
+  if (!best && body && !opts.noEdge) {
+    const v = VIEW.bodies.get(body.b), e = edgeNear(v.mi, V3(...body.pt), 6 * pxAt(body.dist));
+    if (e) return { k: 'edge', b: body.b, ...e, dist: body.dist };
+  }
   return best || body;
 }
 const sameItem = (a, b) => a && b && a.k === b.k && (a.k === 'reg' ? a.sk === b.sk && findRegion(evalSketch(feat(a.sk)), a.pt) === findRegion(evalSketch(feat(b.sk)), b.pt)
   : a.k === 'crv' ? a.sk === b.sk && a.c === b.c : a.k === 'pt' ? a.sk === b.sk && a.p === b.p : a.k === 'body' ? a.b === b.b
-  : a.k === 'face' ? a.b === b.b && (a.g ?? faceGroupOf(a)) === (b.g ?? faceGroupOf(b)) : false);
+  : a.k === 'face' ? a.b === b.b && (a.g ?? faceGroupOf(a)) === (b.g ?? faceGroupOf(b))
+  : a.k === 'edge' ? a.b === b.b && edgeChainOf(a) === edgeChainOf(b) : false);
 
 function resize() { const w = vp.clientWidth, h = vp.clientHeight; renderer.setSize(w, h, false); for (const m of lineMats) m.resolution.set(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); invalidate(); }
 addEventListener('resize', resize);

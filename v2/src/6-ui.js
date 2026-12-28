@@ -43,7 +43,7 @@ function onHover(e) {
   if (tc.axis || tc.dragging) return;
   const it = pickAt(e); let h = it ? { ...it } : null;
   if (h?.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === h.b)) h = null;
-  const key = x => x ? JSON.stringify([x.k, x.sk, x.c, x.p, x.b, x.g, x.k === 'reg' ? x.pt : 0]) : '';
+  const key = x => x ? JSON.stringify([x.k, x.sk, x.c, x.p, x.b, x.g, x.ci, x.k === 'reg' ? x.pt : 0]) : '';
   if (key(h) !== key(S.hover)) { S.hover = h; syncSketches(); syncHighlight(); }
 }
 canvas.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; syncSketches(); syncHighlight(); } if (S.tool !== 'select' && !DR.pts.length) drawPreview(null); });
@@ -63,10 +63,12 @@ addEventListener('pointerup', e => {
   lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: e.clientX, y: e.clientY };
   const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickAt(e);
   if (!it) { if (!add) { endActive(); clearSel(); S.cur = null; refresh(); } return; }
+  if (S.active && activePick(it)) return;
+  if (dbl && (it.k === 'face' || it.k === 'edge')) { if (!add) S.sel = S.sel.filter(s => !((s.k === 'face' || s.k === 'edge') && s.b === it.b)); select([{ k: 'body', b: it.b }], add); return; }
   if (dbl && it.k === 'face') { if (!add) S.sel = S.sel.filter(s => !(s.k === 'face' && s.b === it.b)); select([{ k: 'body', b: it.b }], add); return; }
   if (dbl && it.sk) { const ev = evalSketch(feat(it.sk)); select(ev.regions.map(r => ({ k: 'reg', sk: it.sk, pt: r.pt })), false); return; }
-  const item = it.k === 'face' ? { k: 'face', b: it.b, n: it.n, pt: it.pt } : it.k === 'reg' ? { k: 'reg', sk: it.sk, pt: it.pt } : it.k === 'crv' ? { k: 'crv', sk: it.sk, c: it.c } : it.k === 'pt' ? { k: 'pt', sk: it.sk, p: it.p } : it;
-  if (it.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === it.b) && !add) { select([{ k: 'body', b: it.b }], false); return; }
+  const item = it.k === 'face' ? { k: 'face', b: it.b, n: it.n, pt: it.pt } : it.k === 'reg' ? { k: 'reg', sk: it.sk, pt: it.pt } : it.k === 'crv' ? { k: 'crv', sk: it.sk, c: it.c } : it.k === 'pt' ? { k: 'pt', sk: it.sk, p: it.p } : it.k === 'edge' ? { k: 'edge', b: it.b, pt: it.pt, na: it.na, nb: it.nb } : it;
+  if ((it.k === 'face' || it.k === 'edge') && S.sel.some(s => s.k === 'body' && s.b === it.b) && !add) { select([{ k: 'body', b: it.b }], false); return; }
   select([item], add);
 });
 canvas.addEventListener('dblclick', e => e.preventDefault());
@@ -102,11 +104,11 @@ function renderPanel() {
   let h = '';
   if (!MF) h = '<h3>Carico il motore geometrico…</h3>';
   else if (S.tool !== 'select') h = drawPanel();
-  else if (S.active && feat(S.active)) h = extrudePanel(feat(S.active));
+  else if (S.active && feat(S.active)) h = activePanel(feat(S.active));
   else if (S.feat && feat(S.feat)) h = featPanel(feat(S.feat));
   else if (S.con && feat(S.con.sk)?.cons.some(k => k.id === S.con.id)) { const f = feat(S.con.sk); h = conPanel(f, f.cons.find(k => k.id === S.con.id)); }
   else if (!S.sel.length) h = idlePanel();
-  else { const k = S.sel[0].k; h = k === 'reg' ? regPanel() : k === 'face' ? facePanel() : k === 'body' ? bodyPanel() : sketchItemPanel(); }
+  else { const k = S.sel[0].k; h = k === 'reg' ? regPanel() : k === 'face' ? facePanel() : k === 'body' ? bodyPanel() : k === 'edge' ? edgePanel() : sketchItemPanel(); }
   ctx.innerHTML = h;
 }
 function renderPanelLive() { if (S.active) { const f = feat(S.active), i = ctx.querySelector('[data-f="ed"]'); if (f && i && document.activeElement !== i) i.value = fmt(f.d); ctx.querySelectorAll('[data-op]').forEach(b => b.classList.toggle('on', b.dataset.op === f.op)); } }
@@ -133,8 +135,8 @@ function drawPanel() {
 function regPanel() {
   const f = feat(S.sel[0].sk), ev = evalSketch(f), area = S.sel.reduce((s, it) => s + (findRegion(ev, it.pt)?.area || 0), 0);
   return `<h3>${S.sel.length === 1 ? 'Profilo' : S.sel.length + ' profili'}</h3><p class="sub">${esc(f.name)} · area ${fmt(area)} mm²</p>
-  <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}</div>
-  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili.</p>
+  <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}${btn('revolve', '<svg class="ic"><use href="#i-rev"/></svg>Rivoluzione', 'big')}</div>
+  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili. Rivoluzione: il profilo gira attorno a una linea dello schizzo.</p>
   <h4>Schizzo</h4><div class="row">${btn('allreg', 'Tutti i profili')}${btn('skedit', 'Modifica schizzo')}${btn('skhide', 'Nascondi')}</div>`;
 }
 function facePanel() {
@@ -144,7 +146,7 @@ function facePanel() {
   return G.planar ? `<h3>Faccia piana</h3><p class="sub">${esc(bodyProps(it.b).name)} · ${fmt(bb[2] - bb[0])} × ${fmt(bb[3] - bb[1])} mm</p>
     <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}</div>
     <p class="hint">Trascina la freccia: in fuori aggiunge, in dentro toglie materiale.</p>
-    <div class="row">${btn('sketchon', 'Disegna su questa faccia')}${btn('selbody', 'Scegli il corpo')}</div>`
+    <div class="row">${btn('sketchon', 'Disegna su questa faccia')}${btn('shell', 'Guscio (apri questa faccia)')}${btn('selbody', 'Scegli il corpo')}</div>`
     : `<h3>Faccia curva</h3><p class="sub">${esc(bodyProps(it.b).name)}</p><div class="row">${btn('selbody', 'Scegli il corpo')}</div>`;
 }
 function bodyPanel() {
@@ -156,6 +158,8 @@ function bodyPanel() {
   <h4>Sposta di (mm)</h4><div class="grid3">${fld('mx', 'X', 0)}${fld('my', 'Y', 0)}${fld('mz', 'Z', 0)}</div>
   <div class="row" style="margin-top:6px">${btn('moveby', 'Sposta')}${btn('bed', 'Appoggia sul piatto')}${btn('center', 'Centra')}</div>
   ${ids.length > 1 ? `<h4>Booleane (il primo scelto è il principale)</h4><div class="row">${btn('b-union', 'Unisci')}${btn('b-sub', 'Sottrai')}${btn('b-isect', 'Interseca')}</div>` : ''}
+  <h4>Operazioni</h4><div class="row">${one ? btn('shell', '<svg class="ic"><use href="#i-shell"/></svg>Guscio') : ''}${btn('mirror', '<svg class="ic"><use href="#i-mirror"/></svg>Specchia')}${btn('pattern', '<svg class="ic"><use href="#i-pattern"/></svg>Serie')}${one ? btn('split', '<svg class="ic"><use href="#i-split"/></svg>Dividi') : ''}</div>
+  <p class="hint">Raccordi e smussi: clicca uno spigolo del corpo.</p>
   <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
 }
 /* stato di definizione dello schizzo (verde = tutto bloccato, blu = ancora libero) */
@@ -275,7 +279,7 @@ function action(a) {
     case 'del': case 'delsk': deleteSel(); break;
     case 'condel': { const f = feat(S.con.sk), id = S.con.id; commit(() => { f.cons = f.cons.filter(k => k.id !== id); }); S.con = null; refresh(); break; }
     case 'conok': S.con = null; refresh(); break;
-    default: if (a.startsWith('con-')) applyCon(a.slice(4));
+    default: if (a.startsWith('con-')) applyCon(a.slice(4)); else featAction(a);
   }
 }
 function field(k, val) {
@@ -284,6 +288,7 @@ function field(k, val) {
   if (k === 'bname') { const id = selBodies()[0]; commit(() => { DOC.props[id] = { ...bodyProps(id), name: val.trim() || 'Corpo' }; }); return; }
   if (k === 'fname') { const f = feat(S.feat); commit(() => { f.name = val.trim() || f.name; }); return; }
   if (['mx', 'my', 'mz'].includes(k)) return;
+  if (S.active && feat(S.active) && feat(S.active).type !== 'extrude') { if (!featField(k, val)) renderPanel(); return; }
   if (!isFinite(v)) { renderPanel(); return; }
   if (k === 'ed') { const f = feat(S.active); if (Math.abs(v) < 1e-6) return; commit(() => { f.d = v; resolveOp(f); opChanged(f); }); return; }
   if (!f0) return;
@@ -376,7 +381,7 @@ function deleteSel() {
 }
 
 /* ============ cronologia ed elementi ============ */
-const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x' };
+const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split' };
 function renderHistory() {
   const el = $('#hist');
   el.innerHTML = DOC.feats.length ? DOC.feats.map(f => `<button class="hi ${MOD.errs[f.id] ? 'err' : ''} ${S.active === f.id || S.feat === f.id ? 'on' : ''}" data-h="${f.id}" title="${esc(MOD.errs[f.id] || f.name)}"><svg class="ic"><use href="#i-${ICON[f.type]}"/></svg>${esc(f.name)}</button>`).join('<span class="harr">›</span>')
@@ -387,8 +392,8 @@ $('#hist').addEventListener('click', e => {
   const b = e.target.closest('[data-h]'); if (!b) return; const f = feat(b.dataset.h); if (!f) return;
   if (S.tool !== 'select') setTool('select');
   S.sel = []; S.active = null; S.feat = null;
-  if (f.type === 'extrude') S.active = f.id; else S.feat = f.id;
-  S.cur = f.type === 'sketch' ? f.id : f.type === 'extrude' && f.src.k === 'prof' ? f.src.sk : null;
+  if (EDITABLE.has(f.type)) S.active = f.id; else S.feat = f.id;
+  S.cur = f.type === 'sketch' ? f.id : (f.type === 'extrude' || f.type === 'revolve') && f.src.k === 'prof' ? f.src.sk : null;
   refresh();
 });
 function renderItems() {
@@ -546,7 +551,7 @@ addEventListener('keydown', e => {
   if (ctrl && k.toLowerCase() === 's') { e.preventDefault(); $('#bSave').click(); return; }
   if (ctrl) return;
   if (S.tool !== 'select' && DR.pts.length && /^[0-9.,]$/.test(k) && !dimIn.hidden) { e.preventDefault(); dimIn.value = k; dimIn.focus(); return; }
-  if (S.active && /^[0-9.,-]$/.test(k)) { const i = ctx.querySelector('[data-f="ed"]'); if (i) { e.preventDefault(); i.value = k; i.focus(); } return; }
+  if (S.active && /^[0-9.,-]$/.test(k)) { const i = ctx.querySelector('input[data-f]'); if (i) { e.preventDefault(); i.value = k; i.focus(); } return; }
   if (k === 'Escape') { if (!$('#help').hidden) { $('#help').hidden = true; return; } if (S.tool !== 'select') { if (DR.pts.length) endChain(); else setTool('select'); return; } if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); return; } clearSel(); S.cur = null; refresh(); return; }
   if (k === 'Enter') { if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); } else if (S.tool !== 'select' && DR.pts.length) endChain(); return; }
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel(); return; }

@@ -24,6 +24,9 @@ function meshInfo(man) {
   const rep = new Int32Array(nv); for (let i = 0; i < nv; i++) rep[i] = i;
   if (mg.mergeFromVert) for (let k = 0; k < mg.mergeFromVert.length; k++) rep[mg.mergeFromVert[k]] = mg.mergeToVert[k];
   const tv = new Int32Array(nt * 3); for (let i = 0; i < nt * 3; i++) tv[i] = rep[TVin[i]];
+  /* operazione d'origine di ogni triangolo (Manifold la conserva nelle booleane): le facce curve non si fondono con quelle di un'altra operazione */
+  const tid = new Int32Array(nt);
+  if (mg.runIndex && mg.runOriginalID) for (let r = 0; r < mg.runOriginalID.length; r++) for (let t = mg.runIndex[r] / 3; t < mg.runIndex[r + 1] / 3; t++) tid[t] = mg.runOriginalID[r];
   const tn = new Float64Array(nt * 3), ta = new Float64Array(nt);
   for (let t = 0; t < nt; t++) {
     const a = tv[t * 3] * 3, b = tv[t * 3 + 1] * 3, c = tv[t * 3 + 2] * 3;
@@ -39,7 +42,8 @@ function meshInfo(man) {
     const l = em.get(key); if (l) l.push(t); else em.set(key, [t]);
   }
   const dot = (s, t) => tn[s * 3] * tn[t * 3] + tn[s * 3 + 1] * tn[t * 3 + 1] + tn[s * 3 + 2] * tn[t * 3 + 2];
-  for (const l of em.values()) if (l.length === 2 && (dot(l[0], l[1]) > FACE_ANGLE || ta[l[0]] < 1e-10 || ta[l[1]] < 1e-10)) par[find(l[0])] = find(l[1]);
+  /* stessa faccia: complanari, oppure quasi allineati e nati dalla stessa operazione (così un raccordo non si fonde con la faccia piana che tocca) */
+  for (const l of em.values()) if (l.length === 2) { const d = dot(l[0], l[1]); if (d > 0.99999 || (d > FACE_ANGLE && tid[l[0]] === tid[l[1]]) || ta[l[0]] < 1e-10 || ta[l[1]] < 1e-10) par[find(l[0])] = find(l[1]); }
   const gid = new Map(), triG = new Int32Array(nt), groups = [];
   for (let t = 0; t < nt; t++) {
     const r = find(t); let g = gid.get(r);
@@ -144,6 +148,7 @@ function sketchPlane(st, f) {
   return { ...P, o: A3(P.o).addScaledVector(n, delta).toArray().map(r6) };
 }
 function applyFeat(st, f) {
+  if (FEAT[f.type]) { FEAT[f.type](st, f); return; }
   if (f.type === 'sketch') { st.sk.set(f.id, { P: sketchPlane(st, f) }); return; }
   if (f.type === 'extrude') {
     const tool = extrudeTool(st, f); if (!tool) throw new Error(f.src.k === 'face' ? 'Faccia non trovata' : 'Profilo non trovato');
@@ -216,6 +221,7 @@ const bbHit = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); for (l
 /* come in Shapr3D: tirando fuori da una faccia si aggiunge al corpo, spingendo dentro si toglie, altrimenti nuovo corpo.
    Con f.opUser l'operazione resta quella scelta e si aggiornano solo i corpi coinvolti. */
 function resolveOp(f) {
+  if (f.type === 'revolve') return resolveRevolve(f);
   const st = stateBefore(f);
   if (f.src.k === 'face') {
     if (!f.opUser) f.op = f.d >= 0 ? 'join' : 'cut';

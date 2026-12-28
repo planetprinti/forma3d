@@ -23,8 +23,8 @@ function select(items, add) {
 function refresh() { syncSketches(); syncHighlight(); updateGizmo(); renderPanel(); renderHistory(); renderItems(); renderDims(); invalidate(); }
 let saveT;
 function changed() {
-  rebuild();
-  S.sel = S.sel.filter(it => it.k === 'body' ? MOD.st.bodies.has(it.b) : it.k === 'face' ? MOD.st.bodies.has(it.b) && faceGroupOf(it) >= 0 : it.sk ? feat(it.sk) && (it.k !== 'crv' || feat(it.sk).curves.some(c => c.id === it.c)) && (it.k !== 'pt' || feat(it.sk).pts[it.p]) && (it.k !== 'reg' || findRegion(evalSketch(feat(it.sk)), it.pt)) : true);
+  rebuild(); S.hover = null;   /* gli indici di facce e spigoli sotto il mouse non valgono più */
+  S.sel = S.sel.filter(it => it.k === 'body' ? MOD.st.bodies.has(it.b) : it.k === 'face' ? MOD.st.bodies.has(it.b) && faceGroupOf(it) >= 0 : it.k === 'edge' ? MOD.st.bodies.has(it.b) && edgeChainOf(it) >= 0 : it.sk ? feat(it.sk) && (it.k !== 'crv' || feat(it.sk).curves.some(c => c.id === it.c)) && (it.k !== 'pt' || feat(it.sk).pts[it.p]) && (it.k !== 'reg' || findRegion(evalSketch(feat(it.sk)), it.pt)) : true);
   if (S.cur && !feat(S.cur)) S.cur = null; if (S.active && !feat(S.active)) S.active = null; if (S.feat && !feat(S.feat)) S.feat = null;
   syncBodies(); refresh();
   clearTimeout(saveT); saveT = setTimeout(() => store.set('f3v2doc', DOC), 300);

@@ -111,6 +111,12 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
  <symbol id="i-bool" viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></symbol>
  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+ <symbol id="i-fillet" viewBox="0 0 24 24"><path d="M4 20V12a8 8 0 0 1 8-8h8"/><path d="M4 4h4M4 4v4" opacity=".5"/></symbol>
+ <symbol id="i-shell" viewBox="0 0 24 24"><path d="M4 7v13h16V7"/><path d="M8 7v9h8V7"/></symbol>
+ <symbol id="i-rev" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><ellipse cx="12" cy="7" rx="7" ry="2.5"/><path d="M5 7v10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V7"/></symbol>
+ <symbol id="i-mirror" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L3 17h6zM15 7l6 10h-6z"/></symbol>
+ <symbol id="i-pattern" viewBox="0 0 24 24"><rect x="3" y="8" width="5" height="8" rx="1"/><rect x="10" y="8" width="5" height="8" rx="1"/><rect x="17" y="8" width="4" height="8" rx="1" opacity=".5"/></symbol>
+ <symbol id="i-split" viewBox="0 0 24 24"><path d="M4 9h16v-4H4zM4 15h16v4H4z"/><path d="M2 12h20" stroke-dasharray="2 2"/></symbol>
  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><path d="M4 21L20 3"/></symbol>
  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
@@ -186,8 +192,13 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <li>Le <b>quote arancioni</b> nella vista comandano la forma: clic per cambiarle, × per toglierle. Una misura tratteggiata si blocca con un clic.</li>
  <li>I <b>simboli viola</b> (H, V, ⊥, ∥, =, T, ◎, ●) sono i vincoli: clic per sceglierne uno, <kbd>Canc</kbd> per toglierlo.</li>
  <li>Colori: <b style="color:#4ade80">verde</b> = bloccato del tutto, <b style="color:#9ec2ff">azzurro</b> = ancora libero. Il pannello dice quanti gradi di libertà restano. Un vincolo in conflitto o già garantito dagli altri viene rifiutato.</li></ul>
- <h3>5. Cronologia ed elementi</h3>
- <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare la distanza o eliminarlo. I passi dopo si ricalcolano.</li>
+ <h3>5. Raccordi, guscio e altre operazioni</h3>
+ <ul><li><b>Raccordo / Smusso</b>: clicca uno spigolo del corpo (si illumina sotto il mouse), <kbd>Maiusc</kbd>+clic per altri, poi Raccordo o Smusso e scrivi il raggio. Vale per spigoli dritti tra facce piane e per i bordi di cilindri e fori. Con il passo aperto un clic su uno spigolo lo aggiunge o lo toglie.</li>
+ <li><b>Guscio</b>: scegli una faccia piana (diventa aperta) o tutto il corpo (resta chiuso e vuoto dentro), poi Guscio e lo spessore. Clic sulle facce per aprirle o richiuderle.</li>
+ <li><b>Rivoluzione</b>: scegli un profilo e premi Rivoluzione. L'asse (tratteggiato arancione) è una linea dello schizzo staccata dal profilo, oppure l'asse Y dello schizzo: clicca un'altra linea per cambiarlo. Angolo fino a 360°.</li>
+ <li><b>Specchia, Serie, Dividi</b> sono nel pannello del corpo (doppio clic sul corpo). Il piano si sceglie tra YZ, XZ, XY con la posizione, oppure cliccando una faccia piana. La serie può essere lineare (passo) o circolare (angolo e centro); copie separate o un solo corpo.</li></ul>
+ <h3>6. Cronologia ed elementi</h3>
+ <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare misure e opzioni o eliminarlo. I passi dopo si ricalcolano: se uno non riesce più (ad esempio lo spigolo raccordato non esiste più) diventa rosso.</li>
  <li><b>Elementi</b> elenca corpi e schizzi con l'occhio per nasconderli.</li></ul>
  <h3>Vista</h3>
  <p>Trascina con il tasto sinistro nel vuoto per ruotare, tasto destro o centrale per spostare, rotella per lo zoom. <kbd>F</kbd> inquadra tutto.</p>
