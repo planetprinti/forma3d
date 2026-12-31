@@ -42,6 +42,8 @@ button{cursor:pointer}
 .li:hover{background:var(--panel2)}.li.on{background:var(--acc2)}.li.off .nm{color:var(--mute);text-decoration:line-through}
 .li .nm{flex:1;text-align:left;border:0;background:none;padding:6px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .li .dot{width:12px;height:12px;border-radius:3px;flex:none}
+.ihead{display:flex;align-items:center;justify-content:space-between}.lnk{border:0;background:none;color:var(--acc);font-size:12px;padding:2px 4px;cursor:pointer}
+.lnk.fold{color:var(--mute);font:600 11px Inter;letter-spacing:.06em;text-transform:uppercase;padding:0}.li .del{opacity:0}.li:hover .del{opacity:1}@media (hover:none){.li .del{opacity:1}}.li .del:hover{color:#f87171}.nmin{flex:1;min-width:0;padding:5px 6px;border-radius:6px;border:1px solid var(--acc);background:var(--panel2);color:var(--ink)}
 .eye{border:0;background:none;color:var(--mute);padding:4px;border-radius:6px;display:flex}.eye:hover{color:var(--ink)}
 #ctx{right:12px;top:12px;width:300px;max-height:calc(100% - 24px);overflow-y:auto;padding:14px}
 #ctx h3{font:600 15px/1.25 'Inter Tight',sans-serif;margin:0 0 2px}
@@ -92,8 +94,9 @@ h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px;text-tra
 #dimIn{position:absolute;z-index:5;width:110px;height:30px;border:2px solid var(--acc);border-radius:8px;background:#14161a;padding:0 8px;font:600 13px Inter;font-variant-numeric:tabular-nums;pointer-events:auto}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#2b3039;border:1px solid var(--line);padding:9px 14px;border-radius:10px;z-index:9;box-shadow:0 6px 20px #0007;max-width:90%}
 #loading{position:absolute;inset:0;display:grid;place-items:center;background:#15171bcc;z-index:8;font-weight:600}
-#help{position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:20}
-#help .card{width:min(640px,94vw);max-height:88vh;overflow:auto;background:#1e2127;border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+#imp,#help{position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:20}
+#imp .card,#help .card{width:min(640px,94vw);max-height:88vh;overflow:auto;background:#1e2127;border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+#imp h2{font:700 19px 'Inter Tight';margin:0 0 10px}.impg{display:flex;gap:8px;flex-wrap:wrap}.impg .btn{flex:1;min-width:200px}#impList .btn{display:flex;width:100%;margin:4px 0;justify-content:flex-start}#impList .sub{color:var(--mute);font-weight:400}
 #help h2{font:700 19px 'Inter Tight';margin:0 0 6px}#help h3{font-size:14px;margin:16px 0 4px}#help p,#help li{color:#c5ccd5;font-size:13.5px}
 kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;background:#14161a}
 @media (max-width:760px){#ctx{top:auto;bottom:12px;right:8px;left:8px;width:auto;max-height:45%}#items{display:none}#views{top:auto;bottom:calc(45% + 20px)}.hide-s{display:none}}
@@ -129,6 +132,8 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M12 11v6M9 14h6"/></symbol>
  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4zM8 4v5h7V4M8 20v-6h8v6"/></symbol>
+ <symbol id="i-imp" viewBox="0 0 24 24"><path d="M12 3v11M7 9l5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+ <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
  <symbol id="i-stl" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
 </svg>
 <div id="app">
@@ -141,10 +146,12 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
   <button class="ib" id="bItems" title="Elementi: corpi e schizzi"><svg class="ic"><use href="#i-items"/></svg><span class="hide-s">Elementi</span></button>
   <button class="ib" id="bNew" title="Nuovo progetto"><svg class="ic"><use href="#i-new"/></svg></button>
   <button class="ib" id="bOpen" title="Apri un progetto salvato"><svg class="ic"><use href="#i-open"/></svg></button>
+  <button class="ib" id="bImp" title="Importa un file STL o un progetto della versione 1"><svg class="ic"><use href="#i-imp"/></svg><span class="hide-s">Importa</span></button>
   <button class="ib" id="bSave" title="Salva il progetto (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg></button>
   <button class="ib" id="bStl" title="Esporta STL per la stampa"><svg class="ic"><use href="#i-stl"/></svg><span class="hide-s">STL</span></button>
   <button class="ib" id="bHelp" title="Guida"><svg class="ic"><use href="#i-help"/></svg></button>
-  <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  <input type="file" id="fileIn" accept=".json,.stl,application/json" hidden>
+  <input type="file" id="stlIn" accept=".stl" hidden><input type="file" id="v1In" accept=".json,application/json" hidden>
  </header>
  <main id="vp">
   <div class="float" id="tools">
@@ -173,6 +180,14 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  </main>
  <footer id="hist"></footer>
 </div>
+<div id="imp" class="modal" hidden><div class="card">
+ <h2>Importa</h2>
+ <div class="impg"><button class="btn big" id="impStl"><svg class="ic"><use href="#i-stl"/></svg>File STL…</button><button class="btn big" id="impV1"><svg class="ic"><use href="#i-open"/></svg>Progetto della versione 1 (.json)…</button></div>
+ <p class="hint">L'<b>STL</b> diventa un corpo nel progetto aperto, appoggiato sul piatto: puoi spostarlo, forarlo, unirlo e spingere le sue facce piane.</p>
+ <p class="hint">Un <b>progetto della versione 1</b> (nella versione 1: «Salva file») diventa un nuovo progetto: ogni corpo è uno schizzo con la sua estrusione o rivoluzione, i pezzi uniti e i fori diventano operazioni nella cronologia. Raccordi, pareti sagomate e deformazioni non passano; i pezzi già forati della versione 1 non sono nel file .json: esportali come STL e importali.</p>
+ <div id="impList"></div>
+ <div class="row" style="margin-top:14px"><button class="btn" data-close>Chiudi</button></div>
+</div></div>
 <div id="help" hidden><div class="card">
  <h2>Come si lavora in Forma3D 2</h2>
  <p>Questa versione funziona come i CAD a cronologia: disegni uno schizzo, scegli le aree chiuse e le estrudi. Ogni passo resta in basso nella cronologia e si può riaprire: se cambi una misura dello schizzo, i corpi si aggiornano.</p>
@@ -199,10 +214,16 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <ul><li><b>Raccordo / Smusso</b>: clicca uno spigolo del corpo (si illumina sotto il mouse), <kbd>Maiusc</kbd>+clic per altri, poi Raccordo o Smusso e scrivi il raggio. Vale per spigoli dritti tra facce piane e per i bordi di cilindri e fori. Con il passo aperto un clic su uno spigolo lo aggiunge o lo toglie.</li>
  <li><b>Guscio</b>: scegli una faccia piana (diventa aperta) o tutto il corpo (resta chiuso e vuoto dentro), poi Guscio e lo spessore. Clic sulle facce per aprirle o richiuderle.</li>
  <li><b>Rivoluzione</b>: scegli un profilo e premi Rivoluzione. L'asse (tratteggiato arancione) è una linea dello schizzo staccata dal profilo, oppure l'asse Y dello schizzo: clicca un'altra linea per cambiarlo. Angolo fino a 360°.</li>
+ <li><b>Sweep</b>: scegli un profilo, premi Sweep e clicca le linee del percorso, disegnate in un altro schizzo (rette, archi, cerchi uniti in una linea continua). Il profilo scorre lungo il percorso; negli angoli vivi i tratti si uniscono a metà.</li>
+ <li><b>Loft</b>: scegli un profilo, premi Loft e clicca i profili degli altri schizzi (uno per schizzo): la forma passa dall'uno all'altro, morbida con tre o più profili. L'ordine si cambia con ↑ nel pannello.</li>
  <li><b>Specchia, Serie, Dividi</b> sono nel pannello del corpo (doppio clic sul corpo). Il piano si sceglie tra YZ, XZ, XY con la posizione, oppure cliccando una faccia piana. La serie può essere lineare (passo) o circolare (angolo e centro); copie separate o un solo corpo.</li></ul>
- <h3>6. Cronologia ed elementi</h3>
+ <h3>6. Importare</h3>
+ <ul><li><b>Importa</b> (in alto) apre un <b>file STL</b>: diventa un corpo appoggiato sul piatto, che puoi spostare, forare, unire e di cui puoi spingere le facce piane. Lo stesso pulsante «Apri» accetta anche gli STL.</li>
+ <li>Un <b>progetto della versione 1</b> (salvato là con «Salva file», .json) diventa un progetto nuovo: ogni corpo è uno schizzo nascosto con la sua estrusione o rivoluzione, i pezzi uniti e i fori diventano unioni e sottrazioni. Raccordi, pareti sagomate e deformazioni non passano. Se le due versioni stanno sullo stesso sito, la finestra elenca anche i progetti della scrivania della versione 1, con gli STL.</li>
+ <li>«Salva» mette nel file anche gli STL importati.</li></ul>
+ <h3>7. Cronologia ed elementi</h3>
  <ul><li>In basso ci sono tutti i passi: clic per riaprirne uno, cambiare misure e opzioni o eliminarlo. I passi dopo si ricalcolano: se uno non riesce più (ad esempio lo spigolo raccordato non esiste più) diventa rosso.</li>
- <li><b>Elementi</b> elenca corpi e schizzi con l'occhio per nasconderli.</li></ul>
+ <li><b>Elementi</b> elenca corpi e schizzi: l'occhio li nasconde, il cestino li elimina (uno schizzo usato da un passo non si elimina), doppio clic sul nome per rinominare, «Mostra tutto» riporta i corpi nascosti. Nel pannello del corpo «Isola» lascia visibili solo i corpi scelti.</li></ul>
  <h3>Vista</h3>
  <p>Trascina con il tasto sinistro nel vuoto per ruotare, tasto destro o centrale per spostare, rotella per lo zoom. <kbd>F</kbd> inquadra tutto.</p>
  <h3>Tasti</h3>

@@ -161,7 +161,7 @@ function bodyPanel() {
   ${ids.length > 1 ? `<h4>Booleane (il primo scelto è il principale)</h4><div class="row">${btn('b-union', 'Unisci')}${btn('b-sub', 'Sottrai')}${btn('b-isect', 'Interseca')}</div>` : ''}
   <h4>Operazioni</h4><div class="row">${one ? btn('shell', '<svg class="ic"><use href="#i-shell"/></svg>Guscio') : ''}${btn('mirror', '<svg class="ic"><use href="#i-mirror"/></svg>Specchia')}${btn('pattern', '<svg class="ic"><use href="#i-pattern"/></svg>Serie')}${one ? btn('split', '<svg class="ic"><use href="#i-split"/></svg>Dividi') : ''}</div>
   <p class="hint">Raccordi e smussi: clicca uno spigolo del corpo.</p>
-  <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
+  <h4>Altro</h4><div class="row">${btn('hide', 'Nascondi')}${btn('isolate', 'Isola')}${btn('stlsel', 'Esporta STL')}${btn('del', 'Elimina', 'red')}</div>`;
 }
 /* stato di definizione dello schizzo (verde = tutto bloccato, blu = ancora libero) */
 function dofHtml(f) {
@@ -276,6 +276,7 @@ function action(a) {
     case 'center': { const c = bodiesBox(selBodies()).getCenter(V3()); commit(() => addMove(selBodies(), new THREE.Matrix4().makeTranslation(-c.x, -c.y, 0))); break; }
     case 'b-union': case 'b-sub': case 'b-isect': { const ids = selBodies(); commit(() => DOC.feats.push({ id: nid('b'), type: 'bool', name: nextName('bool'), kind: a.slice(2), target: ids[0], tools: ids.slice(1) })); select([{ k: 'body', b: ids[0] }], false); break; }
     case 'hide': commit(() => { for (const id of selBodies()) DOC.hid[id] = true; }); clearSel(); refresh(); break;
+    case 'isolate': { const keep = new Set(selBodies()); commit(() => { for (const id of MOD.st.bodies.keys()) if (!keep.has(id)) DOC.hid[id] = true; }); toast('Solo i corpi scelti: «Mostra tutto» negli Elementi riporta gli altri'); break; }
     case 'stlsel': exportSTL(selBodies()); break;
     case 'del': case 'delsk': deleteSel(); break;
     case 'condel': { const f = feat(S.con.sk), id = S.con.id; commit(() => { f.cons = f.cons.filter(k => k.id !== id); }); S.con = null; refresh(); break; }
@@ -382,7 +383,7 @@ function deleteSel() {
 }
 
 /* ============ cronologia ed elementi ============ */
-const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split', sweep: 'sweep', loft: 'loft' };
+const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split', sweep: 'sweep', loft: 'loft', mesh: 'imp' };
 function renderHistory() {
   const el = $('#hist');
   el.innerHTML = DOC.feats.length ? DOC.feats.map(f => `<button class="hi ${MOD.errs[f.id] ? 'err' : ''} ${S.active === f.id || S.feat === f.id ? 'on' : ''}" data-h="${f.id}" title="${esc(MOD.errs[f.id] || f.name)}"><svg class="ic"><use href="#i-${ICON[f.type]}"/></svg>${esc(f.name)}</button>`).join('<span class="harr">›</span>')
@@ -399,18 +400,44 @@ $('#hist').addEventListener('click', e => {
 });
 function renderItems() {
   const el = $('#itemsList'); if ($('#items').hidden) return;
-  const bodies = [...(MOD.st?.bodies.keys() || [])], sks = DOC.feats.filter(f => f.type === 'sketch');
+  const bodies = [...(MOD.st?.bodies.keys() || [])], sks = DOC.feats.filter(f => f.type === 'sketch'), anyHid = bodies.some(id => DOC.hid[id]), fold = store.get('f3v2skfold', sks.length > 8);
   const eye = (id) => `<button class="eye" data-vis="${id}" title="${DOC.hid[id] ? 'Mostra' : 'Nascondi'}"><svg class="ic"><use href="#i-${DOC.hid[id] ? 'eyeoff' : 'eye'}"/></svg></button>`;
-  el.innerHTML = `<h4>Corpi</h4>${bodies.length ? bodies.map(id => `<div class="li ${S.sel.some(s => s.k === 'body' && s.b === id) ? 'on' : ''} ${DOC.hid[id] ? 'off' : ''}"><span class="dot" style="background:${bodyProps(id).color}"></span><button class="nm" data-ib="${id}">${esc(bodyProps(id).name)}</button>${eye(id)}</div>`).join('') : '<p class="hint">Nessun corpo</p>'}
-  <h4>Schizzi</h4>${sks.length ? sks.map(f => `<div class="li ${S.cur === f.id ? 'on' : ''} ${DOC.hid[f.id] ? 'off' : ''}"><svg class="ic sm"><use href="#i-sketch"/></svg><button class="nm" data-is="${f.id}">${esc(f.name)}</button>${eye(f.id)}</div>`).join('') : '<p class="hint">Nessuno schizzo</p>'}`;
+  const del = (id, k) => `<button class="eye del" data-idel="${id}" data-k="${k}" title="Elimina"><svg class="ic"><use href="#i-trash"/></svg></button>`;
+  el.innerHTML = `<div class="ihead"><h4>Corpi · ${bodies.length}</h4>${anyHid ? '<button class="lnk" data-iall="1">Mostra tutto</button>' : ''}</div>
+  ${bodies.length ? bodies.map(id => `<div class="li ${S.sel.some(s => s.k === 'body' && s.b === id) ? 'on' : ''} ${DOC.hid[id] ? 'off' : ''}"><span class="dot" style="background:${bodyProps(id).color}"></span><button class="nm" data-ib="${id}" title="Doppio clic per rinominare">${esc(bodyProps(id).name)}</button>${eye(id)}${del(id, 'b')}</div>`).join('') : '<p class="hint">Nessun corpo</p>'}
+  <h4><button class="lnk fold" data-ifold="1">${fold ? '▸' : '▾'} Schizzi · ${sks.length}</button></h4>${fold ? '' : sks.length ? sks.map(f => `<div class="li ${S.cur === f.id ? 'on' : ''} ${DOC.hid[f.id] ? 'off' : ''}"><svg class="ic sm"><use href="#i-sketch"/></svg><button class="nm" data-is="${f.id}" title="Doppio clic per rinominare">${esc(f.name)}</button>${eye(f.id)}${del(f.id, 's')}</div>`).join('') : '<p class="hint">Nessuno schizzo</p>'}`;
+}
+/* chi usa uno schizzo (profili, percorsi, assi) */
+const usersOf = id => DOC.feats.filter(f => f.id !== id && f.type !== 'sketch' && JSON.stringify(f).includes('"' + id + '"'));
+function itemDelete(id, k) {
+  if (k === 'b') { commit(() => DOC.feats.push({ id: nid('d'), type: 'del', name: nextName('del'), bodies: [id] })); clearSel(); refresh(); return; }
+  const u = usersOf(id); if (u.length) return toast(`Lo schizzo serve a: ${u.map(f => f.name).join(', ')}. Elimina prima quei passi, oppure nascondilo con l'occhio`, 4500);
+  commit(() => { DOC.feats = DOC.feats.filter(f => f.id !== id); delete DOC.hid[id]; }); S.cur = null; clearSel(); refresh();
+}
+function itemRename(btnEl) {
+  const id = btnEl.dataset.ib || btnEl.dataset.is, isB = !!btnEl.dataset.ib, inp = document.createElement('input');
+  inp.className = 'nmin'; inp.value = isB ? bodyProps(id).name : feat(id).name; btnEl.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const fin = ok => { if (done) return; done = true; const v = inp.value.trim();
+    if (ok && v) commit(() => { if (isB) DOC.props[id] = { ...bodyProps(id), name: v }; else feat(id).name = v; }); else renderItems(); };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); });
+  inp.addEventListener('blur', () => fin(true));
 }
 $('#itemsList').addEventListener('click', e => {
-  const v = e.target.closest('[data-vis]'), b = e.target.closest('[data-ib]'), s = e.target.closest('[data-is]');
+  const v = e.target.closest('[data-vis]'), b = e.target.closest('[data-ib]'), s = e.target.closest('[data-is]'), d = e.target.closest('[data-idel]');
+  if (e.target.closest('[data-ifold]')) { const sks = DOC.feats.filter(f => f.type === 'sketch').length; store.set('f3v2skfold', !store.get('f3v2skfold', sks > 8)); renderItems(); return; }
+  if (e.target.closest('[data-iall]')) { commit(() => { DOC.hid = Object.fromEntries(Object.keys(DOC.hid).filter(id => DOC.feats.some(f => f.id === id && f.type === 'sketch')).map(id => [id, true])); }); return; }
   if (v) { const id = v.dataset.vis; commit(() => { if (DOC.hid[id]) delete DOC.hid[id]; else DOC.hid[id] = true; }); return; }
+  if (d) { itemDelete(d.dataset.idel, d.dataset.k); return; }
+  /* doppio clic sul nome = rinomina (l'elenco si ridisegna al primo clic, quindi si conta a mano) */
+  const nmb = b || s, now = performance.now();
+  if (nmb && lastItem.id === (nmb.dataset.ib || nmb.dataset.is) && now - lastItem.t < 450) { lastItem = { id: null, t: 0 }; const cur = $('#itemsList').querySelector(`[data-ib="${nmb.dataset.ib || ''}"],[data-is="${nmb.dataset.is || ''}"]`); if (cur) itemRename(cur); return; }
+  if (nmb) lastItem = { id: nmb.dataset.ib || nmb.dataset.is, t: now };
   if (S.tool !== 'select') setTool('select');
   if (b) { if (DOC.hid[b.dataset.ib]) return toast('Il corpo è nascosto: mostralo con l\'occhio'); select([{ k: 'body', b: b.dataset.ib }], e.shiftKey || e.ctrlKey); }
   if (s) { S.sel = []; S.active = null; S.feat = s.dataset.is; S.cur = s.dataset.is; refresh(); }
 });
+let lastItem = { id: null, t: 0 };
 $('#bItems').onclick = () => { $('#items').hidden = !$('#items').hidden; $('#bItems').classList.toggle('on', !$('#items').hidden); store.set('f3v2items', !$('#items').hidden); renderItems(); };
 if (store.get('f3v2items', true)) { $('#items').hidden = false; $('#bItems').classList.add('on'); }
 
@@ -527,12 +554,16 @@ function exportSTL(ids) {
 function loadDoc(d, msg) {
   if (!d || !Array.isArray(d.feats)) return toast('File non valido');
   DOC = { ...blankDoc(), ...d }; DOC.feats.forEach(migrateSketch); UNDO.length = 0; REDO.length = 0; MOD.cache = []; S.sel = []; S.active = S.feat = S.cur = null;
-  $('#pname').value = DOC.name; changed(); fitView(); if (msg) toast(msg);
+  $('#pname').value = DOC.name; changed(); fitView(); if (msg) toast(msg); loadMeshes();
 }
 $('#bNew').onclick = () => { if (DOC.feats.length && !confirm('Iniziare un nuovo progetto? Quello attuale verrà sostituito (salvalo prima con «Salva»).')) return; loadDoc(blankDoc(), 'Nuovo progetto'); };
-$('#bSave').onclick = () => saveFile(fileName('.forma3d.json'), new TextEncoder().encode(JSON.stringify({ format: 'forma3d2', doc: DOC })));
+$('#bSave').onclick = () => saveFile(fileName('.forma3d.json'), new TextEncoder().encode(docFile()));
+$('#bImp').onclick = () => openImport();
+$('#impStl').onclick = () => $('#stlIn').click(); $('#impV1').onclick = () => $('#v1In').click();
+for (const id of ['#stlIn', '#v1In']) $(id).onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('#imp').hidden = true; await openFile(f); };
+$('#imp').addEventListener('click', e => { const b = e.target.closest('[data-v1]'); if (b) { const r = IMPL[+b.dataset.v1]; $('#imp').hidden = true; importV1(r); return; } if (e.target.id === 'imp' || e.target.closest('[data-close]')) $('#imp').hidden = true; });
 $('#bOpen').onclick = () => $('#fileIn').click();
-$('#fileIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const o = JSON.parse(await f.text()); loadDoc(o.doc || o, 'Aperto: ' + f.name); } catch { toast('Non riesco a leggere il file'); } };
+$('#fileIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; await openFile(f); };
 $('#bStl').onclick = () => exportSTL();
 $('#pname').addEventListener('change', () => commit(() => { DOC.name = $('#pname').value.trim() || 'Progetto senza nome'; }));
 function undo() { if (!UNDO.length) return; REDO.push(snapDoc()); DOC = JSON.parse(UNDO.pop()); S.active = null; endChain(); $('#pname').value = DOC.name; changed(); }
@@ -553,7 +584,7 @@ addEventListener('keydown', e => {
   if (ctrl) return;
   if (S.tool !== 'select' && DR.pts.length && /^[0-9.,]$/.test(k) && !dimIn.hidden) { e.preventDefault(); dimIn.value = k; dimIn.focus(); return; }
   if (S.active && /^[0-9.,-]$/.test(k)) { const i = ctx.querySelector('input[data-f]'); if (i) { e.preventDefault(); i.value = k; i.focus(); } return; }
-  if (k === 'Escape') { if (!$('#help').hidden) { $('#help').hidden = true; return; } if (S.tool !== 'select') { if (DR.pts.length) endChain(); else setTool('select'); return; } if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); return; } clearSel(); S.cur = null; refresh(); return; }
+  if (k === 'Escape') { if (!$('#help').hidden || !$('#imp').hidden) { $('#help').hidden = true; $('#imp').hidden = true; return; } if (S.tool !== 'select') { if (DR.pts.length) endChain(); else setTool('select'); return; } if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); return; } clearSel(); S.cur = null; refresh(); return; }
   if (k === 'Enter') { if (S.active) { endActive(); clearSel(); S.cur = null; refresh(); } else if (S.tool !== 'select' && DR.pts.length) endChain(); return; }
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel(); return; }
   const map = { l: 'line', r: 'rect', c: 'circle', a: 'arc', p: 'poly', v: 'select' };
@@ -573,6 +604,7 @@ resize(); loop();
 renderPanel(); renderHistory(); renderItems();
 import('manifold-3d').then(m => m.default(mfOpts())).then(w => {
   w.setup(); MF = w; $('#loading').hidden = true;
+  loadMeshes();
   try { changed(); } catch (e) { console.error(e); DOC = blankDoc(); changed(); toast('Il progetto salvato non si apre: ne inizio uno nuovo'); }
   fitView();
 }).catch(e => { console.warn('Manifold non disponibile', e); $('#loading').innerHTML = '<div>Il motore geometrico non si è caricato. Ricarica la pagina.</div>'; });
