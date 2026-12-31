@@ -204,14 +204,6 @@ function revolveTool(st, f) {
   const X = U.clone().multiplyScalar(perp[0]).addScaledVector(Vv, perp[1]).normalize(), Z = U.clone().multiplyScalar(ax.D[0]).addScaledVector(Vv, ax.D[1]).normalize(), Y = Z.clone().cross(X);
   return own(m.transform(new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(toW(P, ...ax.A)).elements));
 }
-/* come per l'estrusione: se tocca un corpo si unisce, altrimenti nuovo corpo */
-function resolveRevolve(f) {
-  const st = stateBefore(f); let tool = null; try { tool = revolveTool(st, f); } catch { f.targets = []; if (!f.opUser) f.op = 'new'; return; }
-  const hits = [...st.bodies].filter(([id, m]) => !DOC.hid[id] && bbHit(m, tool) && own(m.intersect(tool)).volume() > 1e-6).map(([id]) => id);
-  if (!f.opUser) f.op = hits.length ? 'join' : 'new';
-  f.targets = f.op === 'new' ? [] : f.op === 'join' ? hits.slice(0, 1) : hits;
-}
-
 /* ---- piani per specchio e dividi ---- */
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 function featPlane(st, pl) {

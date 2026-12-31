@@ -41,7 +41,7 @@ function onHover(e) {
   if (!e) return;
   if (S.tool !== 'select') { const d = drawPoint(e); if (DR.pts.length) drawPreview(d); else { drawPreview(d); const h = d && !d.sk && d.attach ? { k: 'face', b: d.attach.body, g: findFace(VIEW.bodies.get(d.attach.body).mi, d.attach.n, d.attach.pt) } : null; if (JSON.stringify(h) !== JSON.stringify(S.hover)) { S.hover = h; syncHighlight(); } } return; }
   if (tc.axis || tc.dragging) return;
-  const it = pickAt(e); let h = it ? { ...it } : null;
+  const it = pickActive(e); let h = it ? { ...it } : null;
   if (h?.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === h.b)) h = null;
   const key = x => x ? JSON.stringify([x.k, x.sk, x.c, x.p, x.b, x.g, x.ci, x.k === 'reg' ? x.pt : 0]) : '';
   if (key(h) !== key(S.hover)) { S.hover = h; syncSketches(); syncHighlight(); }
@@ -61,7 +61,7 @@ addEventListener('pointerup', e => {
   if (S.tool !== 'select') { drawClick(e); return; }
   const now = performance.now(), dbl = now - lastClick.t < 380 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 8;
   lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: e.clientX, y: e.clientY };
-  const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickAt(e);
+  const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickActive(e);
   if (!it) { if (!add) { endActive(); clearSel(); S.cur = null; refresh(); } return; }
   if (S.active && activePick(it)) return;
   if (dbl && (it.k === 'face' || it.k === 'edge')) { if (!add) S.sel = S.sel.filter(s => !((s.k === 'face' || s.k === 'edge') && s.b === it.b)); select([{ k: 'body', b: it.b }], add); return; }
@@ -136,7 +136,8 @@ function regPanel() {
   const f = feat(S.sel[0].sk), ev = evalSketch(f), area = S.sel.reduce((s, it) => s + (findRegion(ev, it.pt)?.area || 0), 0);
   return `<h3>${S.sel.length === 1 ? 'Profilo' : S.sel.length + ' profili'}</h3><p class="sub">${esc(f.name)} · area ${fmt(area)} mm²</p>
   <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}${btn('revolve', '<svg class="ic"><use href="#i-rev"/></svg>Rivoluzione', 'big')}</div>
-  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili. Rivoluzione: il profilo gira attorno a una linea dello schizzo.</p>
+  <div class="row">${btn('sweep', '<svg class="ic"><use href="#i-sweep"/></svg>Sweep')}${btn('loft', '<svg class="ic"><use href="#i-loft"/></svg>Loft')}</div>
+  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili. Rivoluzione: il profilo gira attorno a una linea. Sweep: scorre lungo un percorso. Loft: passa da un profilo all'altro.</p>
   <h4>Schizzo</h4><div class="row">${btn('allreg', 'Tutti i profili')}${btn('skedit', 'Modifica schizzo')}${btn('skhide', 'Nascondi')}</div>`;
 }
 function facePanel() {
@@ -381,7 +382,7 @@ function deleteSel() {
 }
 
 /* ============ cronologia ed elementi ============ */
-const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split' };
+const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split', sweep: 'sweep', loft: 'loft' };
 function renderHistory() {
   const el = $('#hist');
   el.innerHTML = DOC.feats.length ? DOC.feats.map(f => `<button class="hi ${MOD.errs[f.id] ? 'err' : ''} ${S.active === f.id || S.feat === f.id ? 'on' : ''}" data-h="${f.id}" title="${esc(MOD.errs[f.id] || f.name)}"><svg class="ic"><use href="#i-${ICON[f.type]}"/></svg>${esc(f.name)}</button>`).join('<span class="harr">›</span>')

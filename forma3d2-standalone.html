@@ -86,6 +86,7 @@ h4{font-size:11.5px;font-weight:600;color:var(--mute);margin:14px 0 6px;text-tra
 .dim.drv{border-style:dashed;color:#9aa4b2}
 .dof{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;background:#14161a;margin:6px 0;font-size:12.5px}
 .dof b{width:10px;height:10px;border-radius:50%;background:#9ec2ff;flex:none}.dof.ok b{background:#4ade80}.dof.bad b{background:#ef4444}
+.lsec .li{display:flex;align-items:center;gap:6px;padding:3px 0}.lsec .li span{flex:1}
 .conl{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.conl span{display:inline-flex;align-items:center;gap:4px;background:#2b2440;border:1px solid #7c5cd6;color:#d6c8ff;border-radius:6px;padding:3px 6px;font-size:12px}
 .conl span button{background:none;border:0;color:#ff8a8a;font-weight:700;cursor:pointer;padding:0 2px}
 #dimIn{position:absolute;z-index:5;width:110px;height:30px;border:2px solid var(--acc);border-radius:8px;background:#14161a;padding:0 8px;font:600 13px Inter;font-variant-numeric:tabular-nums;pointer-events:auto}
@@ -116,6 +117,8 @@ kbd{font:600 11.5px Inter;border:1px solid var(--line);border-bottom-width:2px;b
  <symbol id="i-rev" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><ellipse cx="12" cy="7" rx="7" ry="2.5"/><path d="M5 7v10c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V7"/></symbol>
  <symbol id="i-mirror" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L3 17h6zM15 7l6 10h-6z"/></symbol>
  <symbol id="i-pattern" viewBox="0 0 24 24"><rect x="3" y="8" width="5" height="8" rx="1"/><rect x="10" y="8" width="5" height="8" rx="1"/><rect x="17" y="8" width="4" height="8" rx="1" opacity=".5"/></symbol>
+ <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M4 19c4 0 4-12 9-12h7"/><circle cx="4" cy="19" r="2.5"/><path d="M20 4v6" opacity=".6"/></symbol>
+ <symbol id="i-loft" viewBox="0 0 24 24"><rect x="3" y="15" width="18" height="5" rx="1"/><ellipse cx="12" cy="5" rx="5" ry="2"/><path d="M3 15l4-10M21 15l-4-10"/></symbol>
  <symbol id="i-split" viewBox="0 0 24 24"><path d="M4 9h16v-4H4zM4 15h16v4H4z"/><path d="M2 12h20" stroke-dasharray="2 2"/></symbol>
  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><path d="M4 21L20 3"/></symbol>
@@ -257,7 +260,7 @@ const snapDoc = () => JSON.stringify(DOC);
 function pushUndo() { UNDO.push(snapDoc()); if (UNDO.length > 120) UNDO.shift(); REDO.length = 0; }
 function commit(fn) { pushUndo(); fn(); changed(); }
 const feat = id => DOC.feats.find(f => f.id === id);
-const LABEL = { sketch: 'Schizzo', extrude: 'Estrusione', move: 'Spostamento', bool: 'Booleana', del: 'Eliminazione', fillet: 'Raccordo', chamfer: 'Smusso', shell: 'Guscio', revolve: 'Rivoluzione', mirror: 'Specchio', pattern: 'Serie', split: 'Divisione' };
+const LABEL = { sketch: 'Schizzo', extrude: 'Estrusione', move: 'Spostamento', bool: 'Booleana', del: 'Eliminazione', fillet: 'Raccordo', chamfer: 'Smusso', shell: 'Guscio', revolve: 'Rivoluzione', mirror: 'Specchio', pattern: 'Serie', split: 'Divisione', sweep: 'Sweep', loft: 'Loft' };
 function nextName(type) { const base = LABEL[type] || type; let n = DOC.feats.filter(f => f.type === type).length + 1; while (DOC.feats.some(f => f.name === base + ' ' + n)) n++; return base + ' ' + n; }
 function bodyProps(id) {
   if (DOC.props[id]) return DOC.props[id];
@@ -886,6 +889,7 @@ function rebuild() {
     try { applyFeat(st, f); delete MOD.errs[f.id]; } catch (e) { MOD.errs[f.id] = e.message || String(e); }
     MOD.cache.push({ id: f.id, key, st: cloneSt(st) });
   }
+  for (const id in MOD.errs) if (!F.some(f => f.id === id)) delete MOD.errs[id];   /* passi eliminati */
   MOD.st = st; gcManifold();
 }
 function gcManifold() {
@@ -975,7 +979,7 @@ const bbHit = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); for (l
 /* come in Shapr3D: tirando fuori da una faccia si aggiunge al corpo, spingendo dentro si toglie, altrimenti nuovo corpo.
    Con f.opUser l'operazione resta quella scelta e si aggiornano solo i corpi coinvolti. */
 function resolveOp(f) {
-  if (f.type === 'revolve') return resolveRevolve(f);
+  if (TOOLFN[f.type]) return resolveByTool(f);
   const st = stateBefore(f);
   if (f.src.k === 'face') {
     if (!f.opUser) f.op = f.d >= 0 ? 'join' : 'cut';
@@ -1200,14 +1204,6 @@ function revolveTool(st, f) {
   const X = U.clone().multiplyScalar(perp[0]).addScaledVector(Vv, perp[1]).normalize(), Z = U.clone().multiplyScalar(ax.D[0]).addScaledVector(Vv, ax.D[1]).normalize(), Y = Z.clone().cross(X);
   return own(m.transform(new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(toW(P, ...ax.A)).elements));
 }
-/* come per l'estrusione: se tocca un corpo si unisce, altrimenti nuovo corpo */
-function resolveRevolve(f) {
-  const st = stateBefore(f); let tool = null; try { tool = revolveTool(st, f); } catch { f.targets = []; if (!f.opUser) f.op = 'new'; return; }
-  const hits = [...st.bodies].filter(([id, m]) => !DOC.hid[id] && bbHit(m, tool) && own(m.intersect(tool)).volume() > 1e-6).map(([id]) => id);
-  if (!f.opUser) f.op = hits.length ? 'join' : 'new';
-  f.targets = f.op === 'new' ? [] : f.op === 'join' ? hits.slice(0, 1) : hits;
-}
-
 /* ---- piani per specchio e dividi ---- */
 const AXV = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 function featPlane(st, pl) {
@@ -1255,6 +1251,172 @@ const FEAT = {
   fillet: applyFillet, shell: applyShell, mirror: applyMirror, pattern: applyPattern, split: applySplit,
   revolve: (st, f) => applyOp(st, f, revolveTool(st, f))
 };
+
+/* ============ Sweep e loft ============
+   sweep {src:{k:'prof',sk,pts}, path:{sk, curves:[id…]}, op, opUser?, targets}
+     il profilo scorre lungo la catena di curve: tratti dritti = prismi, giunzioni ad angolo tagliate a metà (come un tubo a 45°),
+     il riferimento ruota col minimo (trasporto parallelo), quindi non si attorciglia.
+   loft  {secs:[{sk, pt}], op, opUser?, targets}
+     passa per i profili nell'ordine; i contorni hanno lo stesso numero di punti (i vertici restano spigoli) e partono dal punto
+     più vicino; con più di due profili la superficie è morbida (Catmull-Rom). I fori dei profili non contano. */
+
+/* solido da anelli di contorni: rings[i] = [contorno esterno, fori…] (stesso numero di punti in tutti gli anelli);
+   caps = triangolazioni dei tappi d'inizio e di fine (indici nel contorno concatenato), closed = anello chiuso senza tappi */
+function ringSolid(rings, caps, closed, msg = 'La forma si chiude su sé stessa: prova un profilo più piccolo o un percorso più largo') {
+  const L = rings[0].map(l => l.length), per = L.reduce((a, b) => a + b, 0), V = [], T = [];
+  for (const r of rings) for (const l of r) for (const p of l) V.push(p.x, p.y, p.z);
+  const idx = (i, li, j) => i * per + L.slice(0, li).reduce((a, b) => a + b, 0) + j;
+  const nr = rings.length, last = closed ? nr : nr - 1;
+  for (let i = 0; i < last; i++) { const i2 = (i + 1) % nr;
+    for (let li = 0; li < L.length; li++) for (let j = 0; j < L[li]; j++) {
+      const j2 = (j + 1) % L[li], a = idx(i, li, j), b = idx(i, li, j2), c = idx(i2, li, j2), d = idx(i2, li, j);
+      T.push(a, b, c, a, c, d);
+    } }
+  if (!closed) { for (const [x, y, z] of caps[0]) T.push(x, z, y); const o = (nr - 1) * per; for (const [x, y, z] of caps[1]) T.push(o + x, o + y, o + z); }
+  /* verso: volume con segno */
+  let vol = 0; for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3; vol += V[a] * (V[b + 1] * V[c + 2] - V[b + 2] * V[c + 1]) - V[a + 1] * (V[b] * V[c + 2] - V[b + 2] * V[c]) + V[a + 2] * (V[b] * V[c + 1] - V[b + 1] * V[c]); }
+  if (vol < 0) for (let t = 0; t < T.length; t += 3) { const x = T[t + 1]; T[t + 1] = T[t + 2]; T[t + 2] = x; }
+  let m;
+  try { const mesh = new MF.Mesh({ numProp: 3, vertProperties: new Float32Array(V), triVerts: new Uint32Array(T) }); mesh.merge(); m = own(new MF.Manifold(mesh)); }
+  catch { throw new Error(msg); }
+  if (m.isEmpty() || m.volume() < 1e-9) throw new Error(msg);
+  return m;
+}
+const openLoop = l => l.length > 2 && dist2(l[0], l[l.length - 1]) < 1e-9 ? l.slice(0, -1) : l.slice();
+/* contorni 2D: esterno antiorario, fori orari; triangolazione del tappo (orientata antioraria) */
+function profLoops(outer, holes) {
+  const o = openLoop(outer); if (polyArea(o) < 0) o.reverse();
+  const hs = holes.map(h => { const x = openLoop(h); if (polyArea(x) > 0) x.reverse(); return x; });
+  const all = [o, ...hs].flat(), tri = THREE.ShapeUtils.triangulateShape(o.map(p => new THREE.Vector2(...p)), hs.map(h => h.map(p => new THREE.Vector2(...p))));
+  const cap = tri.map(([a, b, c]) => { const A = all[a], B = all[b], C = all[c]; return (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) < 0 ? [a, c, b] : [a, b, c]; });
+  return { loops: [o, ...hs], cap };
+}
+
+/* ---- percorso: le curve scelte unite in una catena (mondo) ---- */
+function sweepPath(st, f) {
+  const sk = feat(f.path?.sk), s = st.sk.get(f.path?.sk); if (!sk || !s || !f.path.curves?.length) return null;
+  const parts = f.path.curves.map(id => sk.curves.find(c => c.id === id)).filter(Boolean).map(c => curvePoly(sk, c)).filter(Boolean);
+  if (!parts.length) return null;
+  const same = (a, b) => dist2(a, b) < 1e-6;
+  const closedPart = parts.find(p => same(p[0], p[p.length - 1]));
+  if (closedPart && parts.length > 1) throw new Error('Il percorso deve essere una sola linea continua');
+  let chain = parts.shift();
+  /* si parte da un capo libero */
+  const free = q => !parts.some(p => same(p[0], q) || same(p[p.length - 1], q));
+  if (!free(chain[0]) && free(chain[chain.length - 1])) chain.reverse();
+  while (parts.length) {
+    const e = chain[chain.length - 1], s0 = chain[0]; let i = parts.findIndex(p => same(p[0], e) || same(p[p.length - 1], e));
+    if (i >= 0) { const p = parts.splice(i, 1)[0]; chain = chain.concat(same(p[0], e) ? p.slice(1) : p.slice().reverse().slice(1)); continue; }
+    i = parts.findIndex(p => same(p[0], s0) || same(p[p.length - 1], s0));
+    if (i < 0) throw new Error('Il percorso deve essere una sola linea continua');
+    const p = parts.splice(i, 1)[0]; chain = (same(p[p.length - 1], s0) ? p : p.slice().reverse()).slice(0, -1).concat(chain);
+  }
+  const closed = chain.length > 3 && same(chain[0], chain[chain.length - 1]);
+  let W = chain.map(p => toW(s.P, ...p)); if (closed) W.pop();
+  W = W.filter((p, i) => i === 0 || p.distanceTo(W[i - 1]) > 1e-7);
+  if (W.length < 2) return null;
+  return { W, closed };
+}
+function sweepTool(st, f) {
+  const s = extrudeSource(st, f); if (!s) throw new Error('Profilo non trovato');
+  const path = sweepPath(st, f); if (!path) throw new Error('Scegli il percorso: clicca le linee di un altro schizzo');
+  let W = path.W; const P = s.P, polys = s.polys; if (polys.length > 1) throw new Error('Per lo sweep scegli un solo profilo');
+  const { loops, cap } = profLoops(polys[0][0], polys[0].slice(1));
+  const prof = loops.map(l => l.map(p => toW(P, ...p))), ctr = prof[0].reduce((a, p) => a.add(p), V3()).multiplyScalar(1 / prof[0].length);
+  /* comincia dal capo (o dal punto, se chiuso) più vicino al profilo */
+  if (path.closed) { let k = 0; W.forEach((p, i) => { if (p.distanceTo(ctr) < W[k].distanceTo(ctr)) k = i; }); W = W.slice(k).concat(W.slice(0, k)); }
+  else if (W[W.length - 1].distanceTo(ctr) < W[0].distanceTo(ctr)) W = W.slice().reverse();
+  const n = W.length, segs = path.closed ? n : n - 1, tan = [];
+  for (let i = 0; i < segs; i++) tan.push(W[(i + 1) % n].clone().sub(W[i]).normalize());
+  /* rotazioni minime da un tratto al successivo */
+  const R = [new THREE.Quaternion()];
+  for (let i = 1; i < segs; i++) R.push(new THREE.Quaternion().setFromUnitVectors(tan[i - 1], tan[i]).multiply(R[i - 1]));
+  const off = prof.map(l => l.map(p => p.clone().sub(W[0])));
+  const miter = (k, ta, tb, q) => {
+    const T = ta.clone().add(tb); if (T.lengthSq() < 1e-12) throw new Error('Il percorso torna indietro su sé stesso');
+    T.normalize(); const c = ta.dot(T);
+    return off.map(l => l.map(v => { const w = v.clone().applyQuaternion(q); return W[k].clone().add(w).addScaledVector(ta, -w.dot(T) / c); }));
+  };
+  const rings = [];
+  if (path.closed) {
+    for (let k = 0; k < n; k++) { const kin = (k - 1 + n) % n; rings.push(miter(k, tan[kin], tan[k], k === 0 ? R[n - 1] : R[k - 1])); }
+    /* il primo anello usa il riferimento d'arrivo: se il giro non torna uguale (percorso non piano) si riparte da quello d'inizio */
+    rings[0] = miter(0, tan[n - 1], tan[0], new THREE.Quaternion());
+    return ringSolid(rings, null, true);
+  }
+  rings.push(prof);
+  for (let k = 1; k < n - 1; k++) rings.push(miter(k, tan[k - 1], tan[k], R[k - 1]));
+  rings.push(off.map(l => l.map(v => W[n - 1].clone().add(v.clone().applyQuaternion(R[segs - 1])))));
+  /* contorni antiorari nel piano del profilo: pareti e tappi hanno lo stesso verso, ringSolid lo raddrizza col volume */
+  return ringSolid(rings, [cap, cap], false);
+}
+
+/* ---- loft ---- */
+/* contorno con n punti: i vertici restano, i punti in più vanno sui lati più lunghi */
+function resampleLoop(l, n) {
+  const m = l.length, len = l.map((p, i) => p.distanceTo(l[(i + 1) % m])), tot = len.reduce((a, b) => a + b, 0), extra = n - m;
+  const raw = len.map(x => x / tot * extra), k = raw.map(Math.floor); let left = extra - k.reduce((a, b) => a + b, 0);
+  raw.map((x, i) => [x - k[i], i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => k[i]++);
+  const out = [];
+  l.forEach((p, i) => { const q = l[(i + 1) % m]; out.push(p.clone()); for (let j = 1; j <= k[i]; j++) out.push(p.clone().lerp(q, j / (k[i] + 1))); });
+  return out;
+}
+function alignLoop(a, b) {
+  const ca = a.reduce((s, p) => s.add(p), V3()).multiplyScalar(1 / a.length), cb = b.reduce((s, p) => s.add(p), V3()).multiplyScalar(1 / b.length), n = a.length;
+  const A = a.map(p => p.clone().sub(ca)), B = b.map(p => p.clone().sub(cb)); let best = 0, bv = Infinity;
+  for (let k = 0; k < n; k++) { let s = 0; for (let j = 0; j < n && s < bv; j++) s += A[j].distanceToSquared(B[(j + k) % n]); if (s < bv) { bv = s; best = k; } }
+  return b.slice(best).concat(b.slice(0, best));
+}
+function loftSections(st, f) {
+  const out = [];
+  for (const sc of f.secs || []) {
+    const sk = feat(sc.sk), s = st.sk.get(sc.sk); if (!sk || !s) throw new Error('Profilo non trovato');
+    const r = findRegion(evalSketch(sk), sc.pt); if (!r) throw new Error('Profilo non trovato');
+    out.push({ P: s.P, outer: r.outer });
+  }
+  return out;
+}
+function loftTool(st, f) {
+  const secs = loftSections(st, f); if (secs.length < 2) throw new Error('Scegli almeno due profili: clicca i profili degli altri schizzi');
+  const ctr = secs.map(s => { const o = openLoop(s.outer); return toW(s.P, ...o.reduce((a, p) => [a[0] + p[0] / o.length, a[1] + p[1] / o.length], [0, 0])); });
+  const dir = ctr[ctr.length - 1].clone().sub(ctr[0]); if (dir.lengthSq() < 1e-12) throw new Error('I profili sono sullo stesso piano');
+  /* ogni contorno antiorario rispetto alla direzione del loft */
+  const loops = secs.map((s, i) => {
+    const o = openLoop(s.outer); if (polyArea(o) < 0) o.reverse();
+    const d = i + 1 < secs.length ? ctr[i + 1].clone().sub(ctr[i]) : ctr[i].clone().sub(ctr[i - 1]);
+    const w = o.map(p => toW(s.P, ...p)); return A3(s.P.n).dot(d) < 0 ? w.reverse() : w;
+  });
+  const N = Math.max(48, ...loops.map(l => l.length));
+  const rs = []; loops.forEach((l, i) => { const r = resampleLoop(l, N); rs.push(i ? alignLoop(rs[i - 1], r) : r); });
+  /* più di due profili: passaggio morbido */
+  let rings = rs;
+  if (rs.length > 2) {
+    rings = []; const S = 10, at = i => rs[Math.max(0, Math.min(rs.length - 1, i))];
+    for (let i = 0; i + 1 < rs.length; i++) for (let k = 0; k < S; k++) {
+      const t = k / S, t2 = t * t, t3 = t2 * t, p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+      rings.push(p1.map((_, j) => V3().addScaledVector(p0[j], -0.5 * t3 + t2 - 0.5 * t).addScaledVector(p1[j], 1.5 * t3 - 2.5 * t2 + 1).addScaledVector(p2[j], -1.5 * t3 + 2 * t2 + 0.5 * t).addScaledVector(p3[j], 0.5 * t3 - 0.5 * t2)));
+    }
+    rings.push(rs[rs.length - 1]);
+  }
+  /* tappi: triangolazione nel piano di ciascun profilo, antioraria rispetto alla direzione */
+  const capOf = (ring, s, d) => {
+    const n = A3(s.P.n).dot(d) < 0 ? A3(s.P.n).negate() : A3(s.P.n), u = A3(s.P.u), v = n.clone().cross(u);
+    const p2 = ring.map(p => [p.dot(u), p.dot(v)]), tri = THREE.ShapeUtils.triangulateShape(p2.map(p => new THREE.Vector2(...p)), []);
+    return tri.map(([a, b, c]) => { const A = p2[a], B = p2[b], C = p2[c]; return (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) < 0 ? [a, c, b] : [a, b, c]; });
+  };
+  const caps = [capOf(rings[0], secs[0], dir), capOf(rings[rings.length - 1], secs[secs.length - 1], dir)];
+  return ringSolid(rings.map(r => [r]), caps, false, 'La forma si intreccia: controlla l\'ordine dei profili');
+}
+/* come la rivoluzione: tocca un corpo → unisci, altrimenti nuovo corpo */
+const TOOLFN = { revolve: (st, f) => revolveTool(st, f), sweep: sweepTool, loft: loftTool };
+function resolveByTool(f) {
+  const st = stateBefore(f); let tool = null; try { tool = TOOLFN[f.type](st, f); } catch { f.targets = []; if (!f.opUser) f.op = 'new'; return; }
+  const hits = [...st.bodies].filter(([id, m]) => !DOC.hid[id] && bbHit(m, tool) && own(m.intersect(tool)).volume() > 1e-6).map(([id]) => id);
+  if (!f.opUser) f.op = hits.length ? 'join' : 'new';
+  f.targets = f.op === 'new' ? [] : f.op === 'join' ? hits.slice(0, 1) : hits;
+}
+FEAT.sweep = (st, f) => applyOp(st, f, sweepTool(st, f));
+FEAT.loft = (st, f) => applyOp(st, f, loftTool(st, f));
 
 /* ============ scena ============ */
 const vp = $('#vp');
@@ -1415,6 +1577,15 @@ function syncHighlight() {
   /* spigoli e facce del passo in modifica (raccordo, guscio) */
   const fa = S.active && feat(S.active);
   if (fa?.type === 'fillet') for (const e of fa.edges) { const l = edgeLine(e, MAT.edgePick); if (l) hlGroup.add(l); }
+  if (fa?.type === 'sweep') {
+    const st = stateBefore(fa); let p = null; try { p = sweepPath(st, fa); } catch {}
+    if (p) { const arr = []; const W = p.closed ? [...p.W, p.W[0]] : p.W; for (let i = 0; i + 1 < W.length; i++) arr.push(...W[i].toArray(), ...W[i + 1].toArray()); const l = segLines(arr, MAT.edgePick); l.renderOrder = 7; hlGroup.add(l); }
+  }
+  if (fa?.type === 'loft') for (const s of fa.secs) {
+    const sk = feat(s.sk), P = skPlaneOf(s.sk), r = sk && P && findRegion(evalSketch(sk), s.pt); if (!r) continue;
+    const arr = []; r.outer.forEach((p, i) => { const q = r.outer[(i + 1) % r.outer.length]; arr.push(...toW(P, ...p).toArray(), ...toW(P, ...q).toArray()); });
+    const l = segLines(arr, MAT.edgePick); l.renderOrder = 7; hlGroup.add(l);
+  }
   if (fa?.type === 'revolve') { const P = skPlaneOf(fa.src.sk), ax = P && revolveAxis(fa); if (ax) {
     let a = -1, b = 1; const sk = feat(fa.src.sk);
     if (fa.axis.c) { const c = sk.curves.find(x => x.id === fa.axis.c); const pa = sk.pts[c.a], pb = sk.pts[c.b], t = p => (p[0] - ax.A[0]) * ax.D[0] + (p[1] - ax.A[1]) * ax.D[1]; a = Math.min(t(pa), t(pb)); b = Math.max(t(pa), t(pb)); }
@@ -1786,7 +1957,8 @@ function addMove(ids, D) {
 /* ============ Fase 3: pannelli e scelte delle nuove operazioni ============
    Ogni operazione nasce dalla selezione (spigoli, facce, profili, corpi), diventa il passo attivo S.active
    e si modifica dal pannello; alcuni clic nella vista sono intercettati da activePick (asse, facce, piano). */
-const EDITABLE = new Set(['extrude', 'fillet', 'shell', 'revolve', 'mirror', 'pattern', 'split']);
+const EDITABLE = new Set(['extrude', 'fillet', 'shell', 'revolve', 'mirror', 'pattern', 'split', 'sweep', 'loft']);
+const reOp = f => { if (TOOLFN[f.type]) { resolveOp(f); opChanged(f); } };
 const selEdges = () => S.sel.filter(s => s.k === 'edge');
 const edgeRef = s => ({ b: s.b, pt: s.pt, na: s.na, nb: s.nb });
 function edgePanel() {
@@ -1797,7 +1969,7 @@ function edgePanel() {
   <div class="row">${btn('selbody', 'Scegli il corpo')}</div>`;
 }
 function startFeat(f) {
-  commit(() => { DOC.feats.push(f); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } });
+  commit(() => { DOC.feats.push(f); reOp(f); });
   S.sel = []; S.feat = null; S.active = f.id; S.cur = f.type === 'revolve' ? f.src.sk : null; refresh();
   if (MOD.errs[f.id]) toast(MOD.errs[f.id]);
 }
@@ -1833,6 +2005,12 @@ function featAction(a) {
     const axis = autoAxis(sk, polys); if (!axis) { toast('Disegna una linea accanto al profilo da usare come asse'); return; }
     startFeat({ id: nid('r'), type: 'revolve', name: nextName('revolve'), src: { k: 'prof', sk: sk.id, pts }, axis, ang: 360, op: 'new', targets: [] }); return;
   }
+  if (a === 'sweep' || a === 'loft') {
+    const regs = S.sel.filter(s => s.k === 'reg'); if (!regs.length) return;
+    if (a === 'sweep') { startFeat({ id: nid('w'), type: 'sweep', name: nextName('sweep'), src: { k: 'prof', sk: regs[0].sk, pts: [regs[0].pt.map(r6)] }, path: null, op: 'new', targets: [] }); toast('Clicca le linee del percorso (in un altro schizzo)'); }
+    else { startFeat({ id: nid('l'), type: 'loft', name: nextName('loft'), secs: regs.map(s => ({ sk: s.sk, pt: s.pt.map(r6) })).slice(0, 1), op: 'new', targets: [] }); toast('Clicca i profili degli altri schizzi, nell\'ordine'); }
+    return;
+  }
   if (a === 'mirror' || a === 'pattern' || a === 'split') {
     const ids = selBodies(); if (!ids.length) return; const bb = featBox(ids), sz = bb.getSize(V3());
     if (a === 'mirror') startFeat({ id: nid('m'), type: 'mirror', name: nextName('mirror'), bodies: ids, plane: planeDefault('mirror', ids, 'x'), join: false });
@@ -1841,7 +2019,7 @@ function featAction(a) {
     return;
   }
   if (!f) return;
-  const ed = fn => commit(() => { fn(); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } });
+  const ed = fn => commit(() => { fn(); reOp(f); });
   if (a === 'fk-f' || a === 'fk-c') ed(() => { f.k = a.slice(3); });
   if (a.startsWith('pax-')) { const ax = a.slice(4), ids = f.bodies || [f.body]; ed(() => { f.plane = planeDefault(f.type, ids, ax, f); }); }
   if (a === 'pj-0' || a === 'pj-1') ed(() => { f.join = a === 'pj-1'; });
@@ -1850,10 +2028,13 @@ function featAction(a) {
   if (a === 'pc-bb') { const c = featBox(f.bodies, f).getCenter(V3()); ed(() => { f.c = c.toArray().map(r6); }); }
   if (a === 'rax-u' || a === 'rax-v') ed(() => { f.axis = { k: a.slice(4) }; });
   if (a === 'shclr') ed(() => { f.open = []; });
+  if (a === 'swclr') ed(() => { f.path = null; });
+  if (a.startsWith('lsdel-')) { const i = +a.slice(6); ed(() => { f.secs = f.secs.filter((_, j) => j !== i); }); }
+  if (a.startsWith('lsup-')) { const i = +a.slice(5); if (i > 0) ed(() => { const s = f.secs.slice(); [s[i - 1], s[i]] = [s[i], s[i - 1]]; f.secs = s; }); }
 }
 function featField(k, val) {
   const f = feat(S.active), v = evalExpr(val); if (!f || !isFinite(v)) return false;
-  const ed = fn => { commit(() => { fn(); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true; };
+  const ed = fn => { commit(() => { fn(); reOp(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true; };
   if (k === 'fr' && v > 0) return ed(() => { f.r = v; });
   if (k === 'st' && v > 0) return ed(() => { f.t = v; });
   if (k === 'ra' && v > 0) return ed(() => { f.ang = Math.min(360, v); });
@@ -1869,7 +2050,17 @@ function activePick(it) {
   const f = feat(S.active); if (!f) return false;
   if (f.type === 'revolve' && it.k === 'crv' && it.sk === f.src.sk) {
     const c = feat(it.sk).curves.find(x => x.id === it.c); if (c?.t !== 'line') { toast('L\'asse deve essere una linea dritta'); return true; }
-    commit(() => { f.axis = { c: c.id }; resolveOp(f); opChanged(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+    commit(() => { f.axis = { c: c.id }; reOp(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+  }
+  if (f.type === 'sweep' && it.k === 'crv') {
+    if (it.sk === f.src.sk) { toast('Il percorso va disegnato in un altro schizzo'); return true; }
+    commit(() => { const p = f.path?.sk === it.sk ? f.path.curves.slice() : []; const i = p.indexOf(it.c); if (i >= 0) p.splice(i, 1); else p.push(it.c); f.path = p.length ? { sk: it.sk, curves: p } : null; reOp(f); });
+    if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+  }
+  if (f.type === 'loft' && it.k === 'reg') {
+    const ev = evalSketch(feat(it.sk)), r = findRegion(ev, it.pt), i = f.secs.findIndex(s => s.sk === it.sk && findRegion(evalSketch(feat(s.sk)), s.pt) === r);
+    commit(() => { f.secs = f.secs.slice(); if (i >= 0) f.secs.splice(i, 1); else if (f.secs.some(s => s.sk === it.sk)) f.secs[f.secs.findIndex(s => s.sk === it.sk)] = { sk: it.sk, pt: it.pt.map(r6) }; else f.secs = loftInsert(f.secs, { sk: it.sk, pt: it.pt.map(r6) }); reOp(f); });
+    if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
   }
   if (f.type === 'shell' && it.k === 'face' && it.b === f.body) {
     const before = stateBefore(f).bodies.get(f.body); if (!before) return true; const mi = meshInfo(before), g = findFace(mi, it.n, it.pt);
@@ -1887,8 +2078,22 @@ function activePick(it) {
   }
   return false;
 }
+/* nuovo profilo del loft dove allunga meno il cammino tra i centri */
+function loftInsert(secs, s) {
+  const c = x => { const P = skPlaneOf(x.sk); return P ? toW(P, ...x.pt) : V3(); }, C = secs.map(c), q = c(s);
+  let best = secs.length, bl = Infinity;
+  for (let i = 0; i <= secs.length; i++) { const L = [...C.slice(0, i), q, ...C.slice(i)]; let l = 0; for (let j = 1; j < L.length; j++) l += L[j].distanceTo(L[j - 1]); if (l <= bl + 1e-9) { bl = l; best = i; } }
+  return [...secs.slice(0, best), s, ...secs.slice(best)];
+}
+/* sweep e loft: percorso e profili intermedi stanno dentro il solido, quindi gli schizzi hanno la precedenza */
+function pickActive(e) {
+  const f = S.active && feat(S.active);
+  if (f && (f.type === 'sweep' || f.type === 'loft')) { const it = pickAt(e, { sketchOnly: true }); if (it && (it.k === 'crv' || it.k === 'reg')) return it; }
+  return pickAt(e);
+}
 /* ---- pannelli ---- */
 function featHead(f, sub) { const err = MOD.errs[f.id]; return `<h3>${esc(f.name)}</h3><p class="sub">${sub}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p>`; }
+const opSeg = f => `<h4>Operazione</h4><div class="seg ops">${btnOp('auto', 'Auto', !f.opUser)}${Object.entries(OPS).map(([k, l]) => btnOp(k, l, f.opUser && f.op === k, f.op === k)).join('')}</div>`;
 const featFoot = () => `<div class="row" style="margin-top:8px">${btn('ok', 'Fatto (Invio)', 'pri')}${btn('delfeat', 'Elimina passo', 'red')}</div>`;
 const segA = (items, cur) => `<div class="seg">${items.map(([a, l]) => `<button data-a="${a}" class="${cur === a ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const planeName = { x: 'YZ', y: 'XZ', z: 'XY' };
@@ -1916,7 +2121,18 @@ function activePanel(f) {
     return featHead(f, 'Da ' + esc(sk?.name || 'schizzo')) + `<h4>Asse</h4>${segA([['rax-u', 'Asse X'], ['rax-v', 'Asse Y']], f.axis?.k ? 'rax-' + f.axis.k : '')}
       <p class="hint">${c ? 'Asse: la linea tratteggiata dello schizzo. ' : 'Asse ' + (f.axis?.k === 'u' ? 'X' : 'Y') + ' dello schizzo (tratteggiato). '}Clicca una linea dello schizzo per usarla come asse.</p>
       <div class="grid2" style="margin-top:8px">${fld('ra', 'Angolo (°)', fmt(f.ang))}</div>
-      <h4>Operazione</h4><div class="seg ops">${btnOp('auto', 'Auto', !f.opUser)}${Object.entries(OPS).map(([k, l]) => btnOp(k, l, f.opUser && f.op === k, f.op === k)).join('')}</div>` + featFoot();
+      ` + opSeg(f) + featFoot();
+  }
+  if (f.type === 'sweep') {
+    const ps = f.path && feat(f.path.sk), n = f.path?.curves.length || 0;
+    return featHead(f, 'Profilo da ' + esc(feat(f.src.sk)?.name || 'schizzo')) + `<h4>Percorso</h4>
+      <p class="hint">${n ? `${n} ${n === 1 ? 'linea' : 'linee'} di ${esc(ps?.name || 'schizzo')} (in blu). Clicca altre linee collegate per allungarlo, o una già scelta per toglierla.` : 'Clicca le linee del percorso: devono stare in un altro schizzo e formare una linea continua (rette, archi, cerchi).'}</p>
+      ${n ? `<div class="row">${btn('swclr', 'Togli il percorso')}</div>` : ''}<p class="hint">Il profilo scorre lungo il percorso partendo dal capo più vicino; negli angoli vivi i tratti si uniscono a metà.</p>` + opSeg(f) + featFoot();
+  }
+  if (f.type === 'loft') {
+    return featHead(f, f.secs.length + (f.secs.length === 1 ? ' profilo' : ' profili')) + `<h4>Profili, nell'ordine</h4>
+      <div class="lsec">${f.secs.map((s, i) => `<div class="li"><span>${i + 1}. ${esc(feat(s.sk)?.name || '?')}</span>${i ? `<button class="eye" data-a="lsup-${i}" title="Sposta prima">↑</button>` : ''}<button class="eye" data-a="lsdel-${i}" title="Togli">×</button></div>`).join('')}</div>
+      <p class="hint">Clicca i profili degli altri schizzi per aggiungerli (uno per schizzo). Con tre o più profili la forma passa morbida da uno all'altro. I fori dei profili non contano.</p>` + opSeg(f) + featFoot();
   }
   if (f.type === 'mirror') return featHead(f, f.bodies.length + (f.bodies.length === 1 ? ' corpo' : ' corpi')) + planeHtml(f) + `<h4>Risultato</h4>${segA([['pj-0', 'Copia separata'], ['pj-1', 'Unisci all\'originale']], f.join ? 'pj-1' : 'pj-0')}` + featFoot();
   if (f.type === 'split') return featHead(f, esc(bodyProps(f.body).name)) + planeHtml(f) + '<p class="hint">Il corpo diventa due corpi separati.</p>' + featFoot();
@@ -1974,7 +2190,7 @@ function onHover(e) {
   if (!e) return;
   if (S.tool !== 'select') { const d = drawPoint(e); if (DR.pts.length) drawPreview(d); else { drawPreview(d); const h = d && !d.sk && d.attach ? { k: 'face', b: d.attach.body, g: findFace(VIEW.bodies.get(d.attach.body).mi, d.attach.n, d.attach.pt) } : null; if (JSON.stringify(h) !== JSON.stringify(S.hover)) { S.hover = h; syncHighlight(); } } return; }
   if (tc.axis || tc.dragging) return;
-  const it = pickAt(e); let h = it ? { ...it } : null;
+  const it = pickActive(e); let h = it ? { ...it } : null;
   if (h?.k === 'face' && S.sel.some(s => s.k === 'body' && s.b === h.b)) h = null;
   const key = x => x ? JSON.stringify([x.k, x.sk, x.c, x.p, x.b, x.g, x.ci, x.k === 'reg' ? x.pt : 0]) : '';
   if (key(h) !== key(S.hover)) { S.hover = h; syncSketches(); syncHighlight(); }
@@ -1994,7 +2210,7 @@ addEventListener('pointerup', e => {
   if (S.tool !== 'select') { drawClick(e); return; }
   const now = performance.now(), dbl = now - lastClick.t < 380 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 8;
   lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: e.clientX, y: e.clientY };
-  const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickAt(e);
+  const add = e.shiftKey || e.ctrlKey || e.metaKey, it = pickActive(e);
   if (!it) { if (!add) { endActive(); clearSel(); S.cur = null; refresh(); } return; }
   if (S.active && activePick(it)) return;
   if (dbl && (it.k === 'face' || it.k === 'edge')) { if (!add) S.sel = S.sel.filter(s => !((s.k === 'face' || s.k === 'edge') && s.b === it.b)); select([{ k: 'body', b: it.b }], add); return; }
@@ -2069,7 +2285,8 @@ function regPanel() {
   const f = feat(S.sel[0].sk), ev = evalSketch(f), area = S.sel.reduce((s, it) => s + (findRegion(ev, it.pt)?.area || 0), 0);
   return `<h3>${S.sel.length === 1 ? 'Profilo' : S.sel.length + ' profili'}</h3><p class="sub">${esc(f.name)} · area ${fmt(area)} mm²</p>
   <div class="row">${btn('extrude', '<svg class="ic"><use href="#i-ext"/></svg>Estrudi', 'pri big')}${btn('revolve', '<svg class="ic"><use href="#i-rev"/></svg>Rivoluzione', 'big')}</div>
-  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili. Rivoluzione: il profilo gira attorno a una linea dello schizzo.</p>
+  <div class="row">${btn('sweep', '<svg class="ic"><use href="#i-sweep"/></svg>Sweep')}${btn('loft', '<svg class="ic"><use href="#i-loft"/></svg>Loft')}</div>
+  <p class="hint">Oppure trascina la freccia blu. Maiusc+clic aggiunge altri profili. Rivoluzione: il profilo gira attorno a una linea. Sweep: scorre lungo un percorso. Loft: passa da un profilo all'altro.</p>
   <h4>Schizzo</h4><div class="row">${btn('allreg', 'Tutti i profili')}${btn('skedit', 'Modifica schizzo')}${btn('skhide', 'Nascondi')}</div>`;
 }
 function facePanel() {
@@ -2314,7 +2531,7 @@ function deleteSel() {
 }
 
 /* ============ cronologia ed elementi ============ */
-const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split' };
+const ICON = { sketch: 'sketch', extrude: 'ext', move: 'move', bool: 'bool', del: 'x', fillet: 'fillet', shell: 'shell', revolve: 'rev', mirror: 'mirror', pattern: 'pattern', split: 'split', sweep: 'sweep', loft: 'loft' };
 function renderHistory() {
   const el = $('#hist');
   el.innerHTML = DOC.feats.length ? DOC.feats.map(f => `<button class="hi ${MOD.errs[f.id] ? 'err' : ''} ${S.active === f.id || S.feat === f.id ? 'on' : ''}" data-h="${f.id}" title="${esc(MOD.errs[f.id] || f.name)}"><svg class="ic"><use href="#i-${ICON[f.type]}"/></svg>${esc(f.name)}</button>`).join('<span class="harr">›</span>')

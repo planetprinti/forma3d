@@ -157,6 +157,15 @@ function syncHighlight() {
   /* spigoli e facce del passo in modifica (raccordo, guscio) */
   const fa = S.active && feat(S.active);
   if (fa?.type === 'fillet') for (const e of fa.edges) { const l = edgeLine(e, MAT.edgePick); if (l) hlGroup.add(l); }
+  if (fa?.type === 'sweep') {
+    const st = stateBefore(fa); let p = null; try { p = sweepPath(st, fa); } catch {}
+    if (p) { const arr = []; const W = p.closed ? [...p.W, p.W[0]] : p.W; for (let i = 0; i + 1 < W.length; i++) arr.push(...W[i].toArray(), ...W[i + 1].toArray()); const l = segLines(arr, MAT.edgePick); l.renderOrder = 7; hlGroup.add(l); }
+  }
+  if (fa?.type === 'loft') for (const s of fa.secs) {
+    const sk = feat(s.sk), P = skPlaneOf(s.sk), r = sk && P && findRegion(evalSketch(sk), s.pt); if (!r) continue;
+    const arr = []; r.outer.forEach((p, i) => { const q = r.outer[(i + 1) % r.outer.length]; arr.push(...toW(P, ...p).toArray(), ...toW(P, ...q).toArray()); });
+    const l = segLines(arr, MAT.edgePick); l.renderOrder = 7; hlGroup.add(l);
+  }
   if (fa?.type === 'revolve') { const P = skPlaneOf(fa.src.sk), ax = P && revolveAxis(fa); if (ax) {
     let a = -1, b = 1; const sk = feat(fa.src.sk);
     if (fa.axis.c) { const c = sk.curves.find(x => x.id === fa.axis.c); const pa = sk.pts[c.a], pb = sk.pts[c.b], t = p => (p[0] - ax.A[0]) * ax.D[0] + (p[1] - ax.A[1]) * ax.D[1]; a = Math.min(t(pa), t(pb)); b = Math.max(t(pa), t(pb)); }

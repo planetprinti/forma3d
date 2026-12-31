@@ -1,7 +1,8 @@
 /* ============ Fase 3: pannelli e scelte delle nuove operazioni ============
    Ogni operazione nasce dalla selezione (spigoli, facce, profili, corpi), diventa il passo attivo S.active
    e si modifica dal pannello; alcuni clic nella vista sono intercettati da activePick (asse, facce, piano). */
-const EDITABLE = new Set(['extrude', 'fillet', 'shell', 'revolve', 'mirror', 'pattern', 'split']);
+const EDITABLE = new Set(['extrude', 'fillet', 'shell', 'revolve', 'mirror', 'pattern', 'split', 'sweep', 'loft']);
+const reOp = f => { if (TOOLFN[f.type]) { resolveOp(f); opChanged(f); } };
 const selEdges = () => S.sel.filter(s => s.k === 'edge');
 const edgeRef = s => ({ b: s.b, pt: s.pt, na: s.na, nb: s.nb });
 function edgePanel() {
@@ -12,7 +13,7 @@ function edgePanel() {
   <div class="row">${btn('selbody', 'Scegli il corpo')}</div>`;
 }
 function startFeat(f) {
-  commit(() => { DOC.feats.push(f); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } });
+  commit(() => { DOC.feats.push(f); reOp(f); });
   S.sel = []; S.feat = null; S.active = f.id; S.cur = f.type === 'revolve' ? f.src.sk : null; refresh();
   if (MOD.errs[f.id]) toast(MOD.errs[f.id]);
 }
@@ -48,6 +49,12 @@ function featAction(a) {
     const axis = autoAxis(sk, polys); if (!axis) { toast('Disegna una linea accanto al profilo da usare come asse'); return; }
     startFeat({ id: nid('r'), type: 'revolve', name: nextName('revolve'), src: { k: 'prof', sk: sk.id, pts }, axis, ang: 360, op: 'new', targets: [] }); return;
   }
+  if (a === 'sweep' || a === 'loft') {
+    const regs = S.sel.filter(s => s.k === 'reg'); if (!regs.length) return;
+    if (a === 'sweep') { startFeat({ id: nid('w'), type: 'sweep', name: nextName('sweep'), src: { k: 'prof', sk: regs[0].sk, pts: [regs[0].pt.map(r6)] }, path: null, op: 'new', targets: [] }); toast('Clicca le linee del percorso (in un altro schizzo)'); }
+    else { startFeat({ id: nid('l'), type: 'loft', name: nextName('loft'), secs: regs.map(s => ({ sk: s.sk, pt: s.pt.map(r6) })).slice(0, 1), op: 'new', targets: [] }); toast('Clicca i profili degli altri schizzi, nell\'ordine'); }
+    return;
+  }
   if (a === 'mirror' || a === 'pattern' || a === 'split') {
     const ids = selBodies(); if (!ids.length) return; const bb = featBox(ids), sz = bb.getSize(V3());
     if (a === 'mirror') startFeat({ id: nid('m'), type: 'mirror', name: nextName('mirror'), bodies: ids, plane: planeDefault('mirror', ids, 'x'), join: false });
@@ -56,7 +63,7 @@ function featAction(a) {
     return;
   }
   if (!f) return;
-  const ed = fn => commit(() => { fn(); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } });
+  const ed = fn => commit(() => { fn(); reOp(f); });
   if (a === 'fk-f' || a === 'fk-c') ed(() => { f.k = a.slice(3); });
   if (a.startsWith('pax-')) { const ax = a.slice(4), ids = f.bodies || [f.body]; ed(() => { f.plane = planeDefault(f.type, ids, ax, f); }); }
   if (a === 'pj-0' || a === 'pj-1') ed(() => { f.join = a === 'pj-1'; });
@@ -65,10 +72,13 @@ function featAction(a) {
   if (a === 'pc-bb') { const c = featBox(f.bodies, f).getCenter(V3()); ed(() => { f.c = c.toArray().map(r6); }); }
   if (a === 'rax-u' || a === 'rax-v') ed(() => { f.axis = { k: a.slice(4) }; });
   if (a === 'shclr') ed(() => { f.open = []; });
+  if (a === 'swclr') ed(() => { f.path = null; });
+  if (a.startsWith('lsdel-')) { const i = +a.slice(6); ed(() => { f.secs = f.secs.filter((_, j) => j !== i); }); }
+  if (a.startsWith('lsup-')) { const i = +a.slice(5); if (i > 0) ed(() => { const s = f.secs.slice(); [s[i - 1], s[i]] = [s[i], s[i - 1]]; f.secs = s; }); }
 }
 function featField(k, val) {
   const f = feat(S.active), v = evalExpr(val); if (!f || !isFinite(v)) return false;
-  const ed = fn => { commit(() => { fn(); if (f.type === 'revolve') { resolveOp(f); opChanged(f); } }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true; };
+  const ed = fn => { commit(() => { fn(); reOp(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true; };
   if (k === 'fr' && v > 0) return ed(() => { f.r = v; });
   if (k === 'st' && v > 0) return ed(() => { f.t = v; });
   if (k === 'ra' && v > 0) return ed(() => { f.ang = Math.min(360, v); });
@@ -84,7 +94,17 @@ function activePick(it) {
   const f = feat(S.active); if (!f) return false;
   if (f.type === 'revolve' && it.k === 'crv' && it.sk === f.src.sk) {
     const c = feat(it.sk).curves.find(x => x.id === it.c); if (c?.t !== 'line') { toast('L\'asse deve essere una linea dritta'); return true; }
-    commit(() => { f.axis = { c: c.id }; resolveOp(f); opChanged(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+    commit(() => { f.axis = { c: c.id }; reOp(f); }); if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+  }
+  if (f.type === 'sweep' && it.k === 'crv') {
+    if (it.sk === f.src.sk) { toast('Il percorso va disegnato in un altro schizzo'); return true; }
+    commit(() => { const p = f.path?.sk === it.sk ? f.path.curves.slice() : []; const i = p.indexOf(it.c); if (i >= 0) p.splice(i, 1); else p.push(it.c); f.path = p.length ? { sk: it.sk, curves: p } : null; reOp(f); });
+    if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
+  }
+  if (f.type === 'loft' && it.k === 'reg') {
+    const ev = evalSketch(feat(it.sk)), r = findRegion(ev, it.pt), i = f.secs.findIndex(s => s.sk === it.sk && findRegion(evalSketch(feat(s.sk)), s.pt) === r);
+    commit(() => { f.secs = f.secs.slice(); if (i >= 0) f.secs.splice(i, 1); else if (f.secs.some(s => s.sk === it.sk)) f.secs[f.secs.findIndex(s => s.sk === it.sk)] = { sk: it.sk, pt: it.pt.map(r6) }; else f.secs = loftInsert(f.secs, { sk: it.sk, pt: it.pt.map(r6) }); reOp(f); });
+    if (MOD.errs[f.id]) toast(MOD.errs[f.id]); return true;
   }
   if (f.type === 'shell' && it.k === 'face' && it.b === f.body) {
     const before = stateBefore(f).bodies.get(f.body); if (!before) return true; const mi = meshInfo(before), g = findFace(mi, it.n, it.pt);
@@ -102,8 +122,22 @@ function activePick(it) {
   }
   return false;
 }
+/* nuovo profilo del loft dove allunga meno il cammino tra i centri */
+function loftInsert(secs, s) {
+  const c = x => { const P = skPlaneOf(x.sk); return P ? toW(P, ...x.pt) : V3(); }, C = secs.map(c), q = c(s);
+  let best = secs.length, bl = Infinity;
+  for (let i = 0; i <= secs.length; i++) { const L = [...C.slice(0, i), q, ...C.slice(i)]; let l = 0; for (let j = 1; j < L.length; j++) l += L[j].distanceTo(L[j - 1]); if (l <= bl + 1e-9) { bl = l; best = i; } }
+  return [...secs.slice(0, best), s, ...secs.slice(best)];
+}
+/* sweep e loft: percorso e profili intermedi stanno dentro il solido, quindi gli schizzi hanno la precedenza */
+function pickActive(e) {
+  const f = S.active && feat(S.active);
+  if (f && (f.type === 'sweep' || f.type === 'loft')) { const it = pickAt(e, { sketchOnly: true }); if (it && (it.k === 'crv' || it.k === 'reg')) return it; }
+  return pickAt(e);
+}
 /* ---- pannelli ---- */
 function featHead(f, sub) { const err = MOD.errs[f.id]; return `<h3>${esc(f.name)}</h3><p class="sub">${sub}${err ? ` · <span class="bad">${esc(err)}</span>` : ''}</p>`; }
+const opSeg = f => `<h4>Operazione</h4><div class="seg ops">${btnOp('auto', 'Auto', !f.opUser)}${Object.entries(OPS).map(([k, l]) => btnOp(k, l, f.opUser && f.op === k, f.op === k)).join('')}</div>`;
 const featFoot = () => `<div class="row" style="margin-top:8px">${btn('ok', 'Fatto (Invio)', 'pri')}${btn('delfeat', 'Elimina passo', 'red')}</div>`;
 const segA = (items, cur) => `<div class="seg">${items.map(([a, l]) => `<button data-a="${a}" class="${cur === a ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const planeName = { x: 'YZ', y: 'XZ', z: 'XY' };
@@ -131,7 +165,18 @@ function activePanel(f) {
     return featHead(f, 'Da ' + esc(sk?.name || 'schizzo')) + `<h4>Asse</h4>${segA([['rax-u', 'Asse X'], ['rax-v', 'Asse Y']], f.axis?.k ? 'rax-' + f.axis.k : '')}
       <p class="hint">${c ? 'Asse: la linea tratteggiata dello schizzo. ' : 'Asse ' + (f.axis?.k === 'u' ? 'X' : 'Y') + ' dello schizzo (tratteggiato). '}Clicca una linea dello schizzo per usarla come asse.</p>
       <div class="grid2" style="margin-top:8px">${fld('ra', 'Angolo (°)', fmt(f.ang))}</div>
-      <h4>Operazione</h4><div class="seg ops">${btnOp('auto', 'Auto', !f.opUser)}${Object.entries(OPS).map(([k, l]) => btnOp(k, l, f.opUser && f.op === k, f.op === k)).join('')}</div>` + featFoot();
+      ` + opSeg(f) + featFoot();
+  }
+  if (f.type === 'sweep') {
+    const ps = f.path && feat(f.path.sk), n = f.path?.curves.length || 0;
+    return featHead(f, 'Profilo da ' + esc(feat(f.src.sk)?.name || 'schizzo')) + `<h4>Percorso</h4>
+      <p class="hint">${n ? `${n} ${n === 1 ? 'linea' : 'linee'} di ${esc(ps?.name || 'schizzo')} (in blu). Clicca altre linee collegate per allungarlo, o una già scelta per toglierla.` : 'Clicca le linee del percorso: devono stare in un altro schizzo e formare una linea continua (rette, archi, cerchi).'}</p>
+      ${n ? `<div class="row">${btn('swclr', 'Togli il percorso')}</div>` : ''}<p class="hint">Il profilo scorre lungo il percorso partendo dal capo più vicino; negli angoli vivi i tratti si uniscono a metà.</p>` + opSeg(f) + featFoot();
+  }
+  if (f.type === 'loft') {
+    return featHead(f, f.secs.length + (f.secs.length === 1 ? ' profilo' : ' profili')) + `<h4>Profili, nell'ordine</h4>
+      <div class="lsec">${f.secs.map((s, i) => `<div class="li"><span>${i + 1}. ${esc(feat(s.sk)?.name || '?')}</span>${i ? `<button class="eye" data-a="lsup-${i}" title="Sposta prima">↑</button>` : ''}<button class="eye" data-a="lsdel-${i}" title="Togli">×</button></div>`).join('')}</div>
+      <p class="hint">Clicca i profili degli altri schizzi per aggiungerli (uno per schizzo). Con tre o più profili la forma passa morbida da uno all'altro. I fori dei profili non contano.</p>` + opSeg(f) + featFoot();
   }
   if (f.type === 'mirror') return featHead(f, f.bodies.length + (f.bodies.length === 1 ? ' corpo' : ' corpi')) + planeHtml(f) + `<h4>Risultato</h4>${segA([['pj-0', 'Copia separata'], ['pj-1', 'Unisci all\'originale']], f.join ? 'pj-1' : 'pj-0')}` + featFoot();
   if (f.type === 'split') return featHead(f, esc(bodyProps(f.body).name)) + planeHtml(f) + '<p class="hint">Il corpo diventa due corpi separati.</p>' + featFoot();

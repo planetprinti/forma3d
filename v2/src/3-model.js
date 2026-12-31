@@ -132,6 +132,7 @@ function rebuild() {
     try { applyFeat(st, f); delete MOD.errs[f.id]; } catch (e) { MOD.errs[f.id] = e.message || String(e); }
     MOD.cache.push({ id: f.id, key, st: cloneSt(st) });
   }
+  for (const id in MOD.errs) if (!F.some(f => f.id === id)) delete MOD.errs[id];   /* passi eliminati */
   MOD.st = st; gcManifold();
 }
 function gcManifold() {
@@ -221,7 +222,7 @@ const bbHit = (a, b) => { const A = a.boundingBox(), B = b.boundingBox(); for (l
 /* come in Shapr3D: tirando fuori da una faccia si aggiunge al corpo, spingendo dentro si toglie, altrimenti nuovo corpo.
    Con f.opUser l'operazione resta quella scelta e si aggiornano solo i corpi coinvolti. */
 function resolveOp(f) {
-  if (f.type === 'revolve') return resolveRevolve(f);
+  if (TOOLFN[f.type]) return resolveByTool(f);
   const st = stateBefore(f);
   if (f.src.k === 'face') {
     if (!f.opUser) f.op = f.d >= 0 ? 'join' : 'cut';
