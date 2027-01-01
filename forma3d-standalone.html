@@ -1469,6 +1469,7 @@ let liveIds = null;   // durante un trascinamento i pezzi coinvolti si mostrano 
 function bodyMat(n, lv) { return n.hole ? holeMat(lv > 0) : n.isx ? isxMat(lv > 0) : solidMat(n.color || COLORS[0], lv); }
 function bodyEdges(n) { return new THREE.LineSegments(geoOf(n).edges, n.hole ? edgeMatHole : n.isx ? edgeMatIsx : edgeMat); }
 const eatenSeen = new Set(); let eatenIds = new Set();
+const cutters = n => n.hole || n.cut ? [] : eatenBy(n).filter(h => !h.cut);
 const eatenBy = n => { const k = n.g || n.id, mem = S.nodes.filter(x => !x.hole && (x.g || x.id) === k); return partHoles(k, mem, S.nodes.filter(x => x.hole)); };
 const eatenMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, transparent: true, opacity: .28, depthWrite: false, roughness: .6 });
 function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'proxy' per i corpi che rappresentano
@@ -1660,7 +1661,10 @@ function bakeHoles() {
   }
   if (done.length) { const [n, hs] = done[0]; setTimeout(() => toast(`${hs.length > 1 ? 'I fori sono stati applicati' : `Il foro «${hs[0].name}» è stato applicato`}: ora «${n.name}» è un nuovo oggetto già forato (Annulla per tornare indietro)`, 5000), 0); }
 }
-function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => { if (!boxOfNode(h).intersectsBox(pb)) return false; const sc = holeScope(h); return sc ? sc === k : true; }); }
+/* un taglio di Dividi (cut) vale solo per il suo pezzo: se il pezzo non c'è più non taglia niente (prima tagliava, invisibile, tutto ciò che attraversava) */
+function partHoles(k, mem, holes) { const pb = modelBox(false, mem); return holes.filter(h => { if (h.cut) return h.g === k && mem.some(x => x.g === k) && boxOfNode(h).intersectsBox(pb); if (!boxOfNode(h).intersectsBox(pb)) return false; const sc = holeScope(h); return sc ? sc === k : true; }); }
+/* tagli rimasti senza pezzo (i corpi sono stati eliminati, separati o uniti altrove): si tolgono */
+function dropOrphanCuts() { const gs = new Set(S.nodes.filter(x => !x.hole && !x.cut && x.g).map(x => x.g)), n0 = S.nodes.length; S.nodes = S.nodes.filter(x => !x.cut || gs.has(x.g)); return n0 - S.nodes.length; }
 const partKey = (mem, hs, ev) => (MF ? 'm' : ev ? 'c' : 'a') + mem.map(shapeKey).join() + '|' + hs.map(shapeKey).join();
 function partEntry(mem, hs, ev) {
   const key = partKey(mem, hs, ev); let e = partCache.get(key);
@@ -1801,7 +1805,7 @@ function renderInspector() {
     el.innerHTML = `<h3>Progetto</h3><div class="sub">${S.nodes.length} corpi · ${S.nodes.filter(x => x.hole).length} fori · ${gIdx.length} pezzi uniti${nh ? ` · ${nh} nascosti` : ''}</div>
     ${nh ? `<div class="row" style="margin:4px 0 2px"><button class="btn sm pri" data-act="showall">Mostra tutti (${nh} nascosti)</button></div>` : ''}
     ${n ? `<div class="row" style="margin:4px 0 2px;align-items:center"><b style="flex:1;font-size:13px">${selIds().length > 1 ? selIds().length + ' oggetti selezionati' : '«' + esc(n.name) + '» selezionato'}</b><button class="btn sm pri" data-act="listdone">Opzioni della selezione</button><button class="btn sm" data-act="desel">Deseleziona</button></div>` : ''}
-    <div class="list plist">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li${n && selIds().includes(x.id) ? ' on' : ''}" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Clic: seleziona · Alt+clic: aggiunge o toglie dalla selezione"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>${S.nodes.filter(x => !x.cut).length > 1 ? '<p class="hint" style="margin:2px 0 0">Alt+clic sui nomi per sceglierne più di uno.</p>' : ''}${skListHtml(S.sketches, true)}
+    <div class="list plist">${S.nodes.filter(x => !x.cut).map(x => `<div style="display:flex;align-items:center${x.hid ? ';opacity:.5' : ''}"><button class="ib" data-vis="${esc(x.id)}" title="${x.hid ? 'Mostra' : 'Nascondi'}" style="width:32px;height:32px;padding:0;flex:none"><svg class="ic"><use href="#${x.hid ? 'i-eyeoff' : 'i-eye'}"/></svg></button><button class="li${n && selIds().includes(x.id) ? ' on' : ''}" style="flex:1;min-width:0" data-pick="${esc(x.id)}" title="Clic: seleziona · Maiusc/Ctrl+clic: aggiunge o toglie dalla selezione"><span class="dot" style="background:${x.hole ? 'var(--hole)' : x.isx ? '#8b5cf6' : esc(x.color || COLORS[0])}"></span>${esc(x.name)}${x.g ? `<em style="color:var(--acc)">P${gIdx.indexOf(x.g) + 1}</em>` : ''}${x.hole ? '<em>FORO</em>' : x.isx ? '<em style="color:#8b5cf6">INTERSECA</em>' : ''}${x.hid ? '<em>NASCOSTO</em>' : ''}</button></div>`).join('') || '<p class="hint">Nessun corpo. Tocca un\'icona della barra o chiedi all\'AI di creare un oggetto.</p>'}</div>${S.nodes.filter(x => !x.cut).length > 1 ? '<p class="hint" style="margin:2px 0 0">Maiusc+clic o Ctrl+clic sui nomi per sceglierne più di uno.</p>' : ''}${skListHtml(S.sketches, true)}
     ${S.nodes.length ? `<h4>Adatta tutto il pezzo a queste misure (mm)</h4>
     <div class="grid3">${numF('X', 'fit.0', sz[0])}${numF('Y', 'fit.1', sz[1])}${numF('Z', 'fit.2', sz[2])}</div>
     <label class="chk"><input type="checkbox" id="fitLock" ${store.get('f3lock', true) ? 'checked' : ''} style="accent-color:var(--acc)"> Mantieni le proporzioni</label>
@@ -1834,7 +1838,7 @@ function renderInspector() {
     <p class="hint">${push ? 'Trascina la freccia blu. ' : ''}Ctrl+clic di nuovo (o tocca di nuovo) sulla stessa faccia per selezionare tutte le facce laterali. Tocca una forma nella barra per crearla appoggiata su questa faccia.</p></div>`;
   } else {
     const allE = geoOf(n).E.map(e => e.id);
-    ctx = `${eatenIds.has(n.id) ? `<div class="card" style="border-color:#e5484d"><b>Nel pezzo finito non c'è</b><div style="font-size:12.5px">È tutto dentro ${eatenBy(n).map(h => '«' + esc(h.name) + '»').join(', ') || 'un foro'}: il foro lo toglie per intero. Sposta il corpo o elimina il foro (lo vedi con «Struttura»).</div></div>` : ''}<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
+    ctx = `${eatenIds.has(n.id) ? `<div class="card" style="border-color:#e5484d"><b>Nel pezzo finito non c'è</b><div style="font-size:12.5px">È tutto dentro ${eatenBy(n).map(h => '«' + esc(h.name) + '»').join(', ') || 'un foro'}: il foro lo toglie per intero. Sposta il corpo o elimina il foro (lo vedi con «Struttura»).</div></div>` : cutters(n).length ? `<div class="card"><b>Tagliato da</b><div style="font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${cutters(n).map(h => `<button class="chip" data-pick="${esc(h.id)}" title="Seleziona il foro">${esc(h.name)}${h.hid ? ' (nascosto)' : h.cut ? ' (taglio di Dividi)' : ''}</button>`).join('')}</div></div>` : ''}<div class="row" style="margin-top:8px"><button class="btn sm" data-act="mate">Sposta su…</button><button class="btn sm" data-act="join">Aggiungi al pezzo…</button>${n.g ? '<button class="btn sm" data-act="unjoin">Separa dal pezzo</button>' : ''}</div>
     ${allE.length ? `<h4>Tutti gli spigoli del corpo</h4>${edgeTools('Misura mm', allE.join(','))}` : ''}`;
   }
   el.innerHTML = `<div class="row" style="align-items:center;flex-wrap:nowrap"><div style="flex:1"><h3>${esc(n.name)}</h3><div class="sub" style="margin:0">${esc(n.baked ? 'Oggetto tagliato (forma fissa)' : d.label)}${n.hole ? ' · foro' : ''}${n.isx ? ' · interseca' : ''}${n.wall ? ' · pareti sagomate' : ''}${n.g ? ' · parte di un pezzo' : ''}</div></div><button class="ib" data-act="desel" title="Chiudi"><svg class="ic"><use href="#i-x"/></svg></button></div>
@@ -1866,6 +1870,7 @@ function renderInspectorSoft() {
   document.querySelectorAll('#insp [data-k^="pos."],#insp [data-k^="rot."]').forEach(inp => { if (document.activeElement !== inp) { const [a, i] = inp.dataset.k.split('.'); inp.value = n[a][i]; } });
 }
 function changed() {
+  dropOrphanCuts();
   if (noBake) noBake = false; else bakeHoles();
   sync(); renderInspector(); renderStats(); scheduleCSG();
   $('#bUndo').disabled = !S.undo.length; $('#bRedo').disabled = !S.redo.length;
