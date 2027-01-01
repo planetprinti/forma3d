@@ -1065,6 +1065,7 @@ function updateGizmos() {
   faceOverlays.forEach(o => { o.parent?.remove(o); o.geometry.dispose(); }); faceOverlays = []; checkFsel();
   clearGroup(edgeOverlay); arrow.visible = false; tc.detach();
   if (S.cut) { drawCut(); return; }
+  if (S.loft) return;
   const n = node(S.sel); const m = n && meshById[n.id];
   if (!m || S.preview) return;
   m.updateMatrixWorld();
@@ -1299,6 +1300,7 @@ function renderInspector() {
   checkFsel(); const el = $('#insp'); const n = node(S.sel);
   if (S.tool === 'sketch') { renderSketchPanel(el); return; }
   if (S.cut && node(S.cut.id)) { renderCutPanel(el); return; }
+  if (S.loft) { renderLoftPanel(el); return; }
   if (S.wallEdit && !(S.wallEdit === S.sel && !isMulti() && n)) S.wallEdit = null;
   $('#tWall')?.classList.toggle('on', !!S.wallEdit);
   if (S.wallEdit) { renderWallPanel(el, n); return; }
@@ -1739,7 +1741,7 @@ function splitSel() {
   let ax = store.get('f3sax', 'auto');
   if (ax === 'auto') { const s = modelBox(true, groupOf(n)).getSize(V3()); ax = s.x >= s.y && s.x >= s.z ? 'x' : s.y >= s.z ? 'y' : 'z'; }
   S.cut = { id: n.id, ax, at: 0, gap: store.get('f3sgap', 2) }; S.face = null; S.edges = []; S.fsel = []; S.level = 'body';
-  $('#mbText').textContent = 'Trascina il piano rosso o usa le frecce, poi Invio per tagliare'; $('#mbJoinL').style.display = 'none'; $('#mbOk').style.display = ''; $('#modebar').classList.add('on');
+  $('#mbText').textContent = 'Trascina il piano rosso o usa le frecce, poi Invio per tagliare'; $('#mbJoinL').style.display = 'none'; $('#mbOk').textContent = 'Taglia'; $('#mbOk').style.display = ''; $('#modebar').classList.add('on');
   changed(); openInsp();
 }
 function endCut() { S.cut = null; cutDrag = null; clearGroup(cutGroup); cutPlane = null; labels.cut = null; $('#mbOk').style.display = 'none'; if (!S.mode) $('#modebar').classList.remove('on'); invalidate(); }
@@ -1779,6 +1781,7 @@ function renderCutPanel(el) {
   <p class="hint">Trascina il piano rosso col mouse (o col dito), oppure usa le frecce della tastiera: ogni pressione sposta di ${fmt(S.step)} mm, con Maiusc di ${fmt(S.step * 10)} mm. Un clic sul pezzo porta il taglio in quel punto. X, Y, Z cambiano l'orientamento.</p>`;
 }
 $('#tSplit').onclick = splitSel;
+$('#tLoft').onclick = () => S.loft ? (endLoft(), renderInspector(), updateGizmos()) : startLoft();
 /* pulsante accanto alla trasparenza: nasconde la selezione; ripremuto (con oggetti nascosti) li mostra di nuovo. Arancione = c'è qualcosa di nascosto */
 function hideToggle() { const sel = selIds().map(node).filter(x => x && !x.hid); if (sel.length) hideSel(); else if (S.nodes.some(x => x.hid)) showAll(); else toast('Seleziona prima l\'oggetto da nascondere'); }
 function syncHideBtn() {
@@ -1786,7 +1789,164 @@ function syncHideBtn() {
   b.title = nh ? `${nh} ${nh > 1 ? 'oggetti nascosti' : 'oggetto nascosto'}: clicca per mostrarli (Maiusc+Alt+H)${S.sel ? ' · con un oggetto selezionato lo nasconde' : ''}` : 'Nascondi l\'oggetto selezionato (Maiusc+H)';
 }
 $('#bHide').onclick = hideToggle;
-$('#mbOk').onclick = () => { if (S.cut) doCut(); };
+$('#mbOk').onclick = () => { if (S.cut) doCut(); else if (S.loft) doLoft(); };
+/* ============ Loft ============
+   S.loft = { secs:[{k:'sk', id} | {k:'face', id, fid}], smooth, hole, err }: la forma passa da un profilo all'altro nell'ordine.
+   Profili = contorno esterno chiuso di uno schizzo memorizzato (il più grande) o di una faccia piana di un corpo; i fori non contano.
+   I contorni sono ricampionati allo stesso numero di punti (i vertici restano spigoli) e fatti partire dal punto più vicino;
+   con tre o più profili e «Morbido» il passaggio è una curva (Catmull-Rom). Il risultato è un nuovo corpo mesh. */
+const loftGroup = new THREE.Group(); scene.add(loftGroup);
+const loftMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, transparent: true, opacity: .42, side: THREE.DoubleSide, depthWrite: false, roughness: .6 });
+const skClosedLoops = s => (s.loops || []).filter(L => L.closed && L.pts.length >= 3).map(L => skPoly(true, L.pts, true)).filter(P => Math.abs(polyArea(P)) > 0.01);
+function faceLoop(n, fid) {   // contorno esterno di una faccia piana, nel mondo (i punti stanno sul piano della faccia)
+  const F = worldFace(n, fid), g = F.og; if (!g) return null; const M = matOf(n), pos = g.getAttribute('position'), idx = g.index;
+  const key = new Map(), P = [], vid = i => { const p = V3().fromBufferAttribute(pos, i).applyMatrix4(M), k = [p.x, p.y, p.z].map(x => Math.round(x * 1e3)).join(','); let v = key.get(k); if (v === undefined) { v = P.length; key.set(k, v); P.push(p); } return v; };
+  const nt = (idx ? idx.count : pos.count) / 3, E = new Map();
+  for (let t = 0; t < nt; t++) { const a = vid(idx ? idx.getX(3 * t) : 3 * t), b = vid(idx ? idx.getX(3 * t + 1) : 3 * t + 1), c = vid(idx ? idx.getX(3 * t + 2) : 3 * t + 2);
+    if (a === b || b === c || a === c) continue; for (const [x, y] of [[a, b], [b, c], [c, a]]) { const r = y + ',' + x; if (E.has(r)) E.delete(r); else E.set(x + ',' + y, [x, y]); } }
+  g.dispose(); const next = new Map(); for (const [x, y] of E.values()) next.set(x, y);
+  const loops = [], used = new Set();
+  for (const s of next.keys()) { if (used.has(s)) continue; const L = []; let v = s; while (v !== undefined && !used.has(v)) { used.add(v); L.push(v); v = next.get(v); } if (L.length >= 3) loops.push(L.map(i => P[i])); }
+  if (!loops.length) return null;
+  const nn = F.wn.clone().normalize(), area = L => { const N = V3(); L.forEach((p, i) => N.add(V3().crossVectors(p, L[(i + 1) % L.length]))); return Math.abs(N.dot(nn)) / 2; };
+  const L = loops.sort((a, b) => area(b) - area(a))[0].map(p => p.clone().addScaledVector(nn, -p.clone().sub(F.wc).dot(nn)));
+  /* toglie i punti allineati (restano gli spigoli veri) */
+  const out = L.filter((p, i) => { const a = L[(i - 1 + L.length) % L.length], b = L[(i + 1) % L.length], d1 = p.clone().sub(a), d2 = b.clone().sub(p); return d1.lengthSq() > 1e-8 && d1.clone().cross(d2).length() > 1e-4 * d1.length() * d2.length(); });
+  return { pts: out.length >= 3 ? out : L, n: nn, name: `${F.label || 'Faccia'} di «${n.name}»` };
+}
+function loftSec(sc) {   // profilo → { pts: Vector3[], n, name }
+  if (sc.k === 'face') { const n = node(sc.id); if (!n || n.hid) throw new Error('La faccia scelta non c\'è più'); const r = faceLoop(n, sc.fid); if (!r) throw new Error('Non trovo il contorno della faccia'); return r; }
+  const s = S.sketches.find(x => x.id === sc.id); if (!s) throw new Error('Lo schizzo scelto non c\'è più');
+  const Ls = skClosedLoops(s); if (!Ls.length) throw new Error(`«${s.name}» non ha contorni chiusi`);
+  const F = skWorld(s), P = Ls.sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))[0];
+  return { pts: P.map(([x, y]) => F.o.clone().addScaledVector(F.u, x).addScaledVector(F.v, y)), n: F.n.clone().normalize(), name: s.name };
+}
+const loopCtr = l => l.reduce((s, p) => s.add(p), V3()).multiplyScalar(1 / l.length);
+function resampleLoop(l, n) {   // n punti: i vertici restano, i punti in più vanno sui lati più lunghi
+  const m = l.length, len = l.map((p, i) => p.distanceTo(l[(i + 1) % m])), tot = len.reduce((a, b) => a + b, 0) || 1, extra = n - m;
+  const raw = len.map(x => x / tot * extra), k = raw.map(Math.floor); const left = extra - k.reduce((a, b) => a + b, 0);
+  raw.map((x, i) => [x - k[i], i]).sort((a, b) => b[0] - a[0]).slice(0, left).forEach(([, i]) => k[i]++);
+  const out = []; l.forEach((p, i) => { const q = l[(i + 1) % m]; out.push(p.clone()); for (let j = 1; j <= k[i]; j++) out.push(p.clone().lerp(q, j / (k[i] + 1))); });
+  return out;
+}
+function alignLoop(a, b) {   // stesso punto di partenza: il giro di b più vicino ad a (a parte gli spostamenti)
+  const ca = loopCtr(a), cb = loopCtr(b), n = a.length, A = a.map(p => p.clone().sub(ca)), B = b.map(p => p.clone().sub(cb)); let best = 0, bv = Infinity;
+  for (let k = 0; k < n; k++) { let s = 0; for (let j = 0; j < n && s < bv; j++) s += A[j].distanceToSquared(B[(j + k) % n]); if (s < bv) { bv = s; best = k; } }
+  return b.slice(best).concat(b.slice(0, best));
+}
+function loftGeo(L) {
+  const secs = L.secs.map(loftSec); if (secs.length < 2) throw new Error('Scegli almeno due profili');
+  const ctr = secs.map(s => loopCtr(s.pts));
+  for (let i = 0; i + 1 < secs.length; i++) if (Math.abs(secs[i].n.dot(secs[i + 1].n)) > 0.9999 && Math.abs(ctr[i + 1].clone().sub(ctr[i]).dot(secs[i].n)) < 0.01) throw new Error(`${secs[i].name} e ${secs[i + 1].name} stanno sullo stesso piano: il loft serve profili su piani diversi`);
+  /* ogni contorno antiorario rispetto alla direzione del loft in quel punto */
+  const dirAt = i => (i + 1 < secs.length ? ctr[i + 1].clone().sub(ctr[i]) : ctr[i].clone().sub(ctr[i - 1]));
+  const loops = secs.map((s, i) => { const d = dirAt(i); if (d.lengthSq() < 1e-8) throw new Error('Due profili di seguito hanno lo stesso centro: mettili su piani diversi');
+    const N = V3(); s.pts.forEach((p, j) => N.add(V3().crossVectors(p, s.pts[(j + 1) % s.pts.length]))); return N.dot(d) < 0 ? s.pts.slice().reverse() : s.pts.slice(); });
+  const N = Math.min(400, Math.max(64, ...loops.map(l => l.length)));
+  const rs = []; loops.forEach((l, i) => { const r = resampleLoop(l.length > N ? l.filter((_, j) => j % Math.ceil(l.length / N) === 0) : l, N); rs.push(i ? alignLoop(rs[i - 1], r) : r); });
+  let rings = rs;
+  if (rs.length > 2 && L.smooth) {
+    rings = []; const K = 12, at = i => rs[Math.max(0, Math.min(rs.length - 1, i))];
+    for (let i = 0; i + 1 < rs.length; i++) for (let k = 0; k < K; k++) {
+      const t = k / K, t2 = t * t, t3 = t2 * t, p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+      rings.push(p1.map((_, j) => V3().addScaledVector(p0[j], -0.5 * t3 + t2 - 0.5 * t).addScaledVector(p1[j], 1.5 * t3 - 2.5 * t2 + 1).addScaledVector(p2[j], -1.5 * t3 + 2 * t2 + 0.5 * t).addScaledVector(p3[j], 0.5 * t3 - 0.5 * t2)));
+    }
+    rings.push(rs[rs.length - 1]);
+  }
+  const V = [], T = [], nr = rings.length;
+  rings.forEach(r => r.forEach(p => V.push(p.x, p.y, p.z)));
+  for (let i = 0; i + 1 < nr; i++) for (let j = 0; j < N; j++) { const j2 = (j + 1) % N, a = i * N + j, b = i * N + j2, c = (i + 1) * N + j2, d = (i + 1) * N + j; T.push(a, b, c, a, c, d); }
+  const cap = (ring, n0, d, off, flip) => {   // tappo: triangolazione nel piano del profilo
+    const n = n0.dot(d) < 0 ? n0.clone().negate() : n0.clone(); let u = V3(1, 0, 0).addScaledVector(n, -n.x); if (u.lengthSq() < 0.05) u = V3(0, 1, 0).addScaledVector(n, -n.y); u.normalize(); const v = n.clone().cross(u);
+    const p2 = ring.map(p => [p.dot(u), p.dot(v)]);
+    THREE.ShapeUtils.triangulateShape(p2.map(p => new THREE.Vector2(...p)), []).forEach(([a, b, c]) => { const A = p2[a], B = p2[b], C = p2[c]; let t = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) < 0 ? [a, c, b] : [a, b, c]; if (flip) t = [t[0], t[2], t[1]]; T.push(off + t[0], off + t[1], off + t[2]); });
+  };
+  cap(rings[0], secs[0].n, dirAt(0), 0, true); cap(rings[nr - 1], secs[secs.length - 1].n, dirAt(secs.length - 1), (nr - 1) * N, false);
+  let vol = 0; for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3; vol += V[a] * (V[b + 1] * V[c + 2] - V[b + 2] * V[c + 1]) - V[a + 1] * (V[b] * V[c + 2] - V[b + 2] * V[c]) + V[a + 2] * (V[b] * V[c + 1] - V[b + 1] * V[c]); }
+  if (Math.abs(vol) < 1e-6) throw new Error('La forma non ha volume: controlla i profili');
+  if (vol < 0) for (let t = 0; t < T.length; t += 3) { const x = T[t + 1]; T[t + 1] = T[t + 2]; T[t + 2] = x; }
+  const out = new Float32Array(T.length * 3); T.forEach((v, i) => { out[3 * i] = V[3 * v]; out[3 * i + 1] = V[3 * v + 1]; out[3 * i + 2] = V[3 * v + 2]; });
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+  if (MF) { const own = []; try { const m = toMF(g, own); if (m.volume() < 1e-6) throw 0; const r = fromMF(m); g.dispose(); g = r; } catch { g.dispose(); throw new Error('La forma si intreccia: controlla l\'ordine dei profili'); } finally { own.forEach(o => o.delete()); } }
+  else g.computeVertexNormals();
+  return { g, secs };
+}
+function drawLoft() {
+  clearGroup(loftGroup); invalidate(); const L = S.loft; if (!L) return; L.err = ''; L.names = [];
+  for (const sc of L.secs) { let s; try { s = loftSec(sc); } catch (e) { L.names.push('?'); continue; } L.names.push(s.name);
+    const a = []; s.pts.forEach((p, i) => { const q = s.pts[(i + 1) % s.pts.length]; a.push(p.x, p.y, p.z, q.x, q.y, q.z); });
+    const l = new LineSegments2(new LineSegmentsGeometry().setPositions(a), skSelMat); l.renderOrder = 5; loftGroup.add(l); }
+  if (L.secs.length < 2) return;
+  try { const { g } = loftGeo(L); const m = new THREE.Mesh(g, loftMat); m.renderOrder = 4; loftGroup.add(m); L.vol = r2(meshVol(g)); } catch (e) { L.err = e.message; }
+}
+const meshVol = g => { const a = g.attributes.position.array; let v = 0; for (let i = 0; i < a.length; i += 9) v += a[i] * (a[i + 4] * a[i + 8] - a[i + 5] * a[i + 7]) - a[i + 1] * (a[i + 3] * a[i + 8] - a[i + 5] * a[i + 6]) + a[i + 2] * (a[i + 3] * a[i + 7] - a[i + 4] * a[i + 6]); return Math.abs(v / 6); };
+const loftKey = sc => sc.k + ':' + sc.id + ':' + (sc.fid || '');
+function startLoft() {
+  if (S.tool === 'sketch') { setTool('select'); if (S.tool === 'sketch') return; }
+  if (S.cut) endCut(); endMode();
+  const n = node(S.sel), first = n && S.face && PLANAR(S.face) ? [{ k: 'face', id: n.id, fid: S.face }] : [];
+  S.loft = { secs: first, smooth: store.get('f3lsm', true), hole: false }; clearSel();
+  $('#mbText').textContent = 'Loft: scegli i profili (schizzi o facce piane, nell\'ordine), poi Invio'; $('#mbJoinL').style.display = 'none'; $('#mbOk').textContent = 'Crea loft'; $('#mbOk').style.display = ''; $('#modebar').classList.add('on');
+  if (!S.sketches.some(s => skClosedLoops(s).length) && !first.length) toast('Servono almeno due profili: disegna e salva degli schizzi su piani diversi, oppure clicca facce piane dei corpi', 5000);
+  drawLoft(); updateGizmos(); renderInspector();
+}
+function endLoft() { S.loft = null; clearGroup(loftGroup); $('#mbOk').style.display = 'none'; if (!S.mode && !S.cut) $('#modebar').classList.remove('on'); invalidate(); }
+function loftToggle(sc) {
+  const L = S.loft, i = L.secs.findIndex(x => loftKey(x) === loftKey(sc));
+  if (i >= 0) L.secs.splice(i, 1);
+  else { /* va nel posto in cui il percorso tra i centri è più corto (a parità, in fondo) */
+    let c; try { c = loopCtr(loftSec(sc).pts); } catch (e) { toast(e.message); return; }
+    const C = L.secs.map(x => { try { return loopCtr(loftSec(x).pts); } catch { return null; } });
+    if (C.some(x => !x) || C.length < 2) L.secs.push(sc);
+    else { let best = C.length, bl = Infinity; for (let k = 0; k <= C.length; k++) { const P = [...C.slice(0, k), c, ...C.slice(k)]; let s = 0; for (let j = 1; j < P.length; j++) s += P[j].distanceTo(P[j - 1]); if (s <= bl) { bl = s; best = k; } } L.secs.splice(best, 0, sc); }
+  }
+  drawLoft(); renderInspector();
+}
+function doLoft() {
+  const L = S.loft; if (!L) return; let res;
+  try { res = loftGeo(L); } catch (e) { toast(e.message, 4500); return; }
+  const g = res.g; g.computeBoundingBox(); const c = g.boundingBox.getCenter(V3()); g.translate(-c.x, -c.y, -c.z); g.computeBoundingBox();
+  const mid = uid(); meshStore[mid] = { geo: g }; let k = 1; while (S.nodes.some(x => x.name === 'Loft ' + k)) k++;
+  const n = { id: uid(), name: 'Loft ' + k, type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: !!L.hole, color: COLORS[0], mid };
+  endLoft(); commit(() => { S.nodes.push(n); clearSel(); S.sel = n.id; S.isSample = false; });
+  toast(`«${n.name}» creato${n.hole ? ' come foro' : ''}: ${fmt(r2(meshVol(g)))} mm³`);
+}
+function renderLoftPanel(el) {
+  const L = S.loft, inList = new Set(L.secs.map(loftKey));
+  const avail = S.sketches.filter(s => !s.hid && skClosedLoops(s).length && !inList.has('sk:' + s.id + ':'));
+  el.innerHTML = `<h3>Loft</h3><div class="sub">Un solido che passa da un profilo all'altro</div>
+  <h4>Profili, nell'ordine (${L.secs.length})</h4>
+  ${L.secs.length ? `<div class="list">${L.secs.map((sc, i) => `<div style="display:flex;align-items:center;gap:4px"><span style="width:20px;color:var(--mute);font-size:12px;text-align:right">${i + 1}.</span><span class="li" style="flex:1;min-width:0;cursor:default"><span class="dot" style="background:#22d3ee"></span>${esc(L.names?.[i] || '')}</span>
+    <button class="ib" data-lfup="${i}" title="Sposta prima" style="width:30px;height:30px;padding:0;flex:none" ${i ? '' : 'disabled'}>↑</button><button class="ib" data-lfdel="${i}" title="Togli" style="width:30px;height:30px;padding:0;flex:none"><svg class="ic"><use href="#i-x"/></svg></button></div>`).join('')}</div>`
+    : '<p class="hint">Nessun profilo scelto.</p>'}
+  <h4>Aggiungi un profilo</h4>
+  ${avail.length ? `<div class="list">${avail.map(s => `<button class="li" data-lfadd="${esc(s.id)}"><span class="dot" style="background:#f59e0b"></span>${esc(s.name)}${node(s.host) ? `<em style="color:var(--mute);font-weight:500">su «${esc(node(s.host).name)}»</em>` : ''}</button>`).join('')}</div>` : '<p class="hint">Nessun altro schizzo con un contorno chiuso.</p>'}
+  <p class="hint">Puoi anche cliccare nella vista le linee arancioni di uno schizzo o una <b>faccia piana</b> di un corpo (cliccala di nuovo per toglierla). Conta il contorno esterno: i fori dei profili non passano.</p>
+  <h4>Opzioni</h4>
+  <label class="chk"><input type="checkbox" id="lfSmooth" ${L.smooth ? 'checked' : ''} style="accent-color:var(--acc)"> Passaggio morbido (con tre o più profili)</label>
+  <div class="seg" style="margin-top:6px"><button class="${L.hole ? '' : 'on'}" data-lfhole="0">Nuovo corpo</button><button class="${L.hole ? 'on' : ''}" data-lfhole="1">Foro</button></div>
+  ${L.err ? `<div class="card" style="border-color:var(--red,#ef4444)"><b style="color:#f87171">Non si può fare</b><span style="font-size:12.5px">${esc(L.err)}</span></div>` : L.secs.length >= 2 && L.vol ? `<p class="hint">Volume: ${fmt(L.vol)} mm³</p>` : ''}
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-lfgo="1" ${L.secs.length >= 2 && !L.err ? '' : 'disabled'}>Crea loft</button><button class="btn" data-lfno="1">Annulla</button></div>`;
+}
+$('#insp').addEventListener('click', e => {
+  if (!S.loft) return; const t = e.target.closest('[data-lfadd],[data-lfdel],[data-lfup],[data-lfhole],[data-lfgo],[data-lfno]'); if (!t) return; const L = S.loft;
+  if (t.dataset.lfadd) loftToggle({ k: 'sk', id: t.dataset.lfadd });
+  else if (t.dataset.lfdel) { L.secs.splice(+t.dataset.lfdel, 1); drawLoft(); renderInspector(); }
+  else if (t.dataset.lfup) { const i = +t.dataset.lfup; if (i > 0) { [L.secs[i - 1], L.secs[i]] = [L.secs[i], L.secs[i - 1]]; drawLoft(); renderInspector(); } }
+  else if (t.dataset.lfhole) { L.hole = t.dataset.lfhole === '1'; loftMat.color.set(L.hole ? 0xef4444 : 0x22d3ee); invalidate(); renderInspector(); }
+  else if (t.dataset.lfgo) doLoft();
+  else if (t.dataset.lfno) endLoft(), renderInspector(), updateGizmos();
+});
+$('#insp').addEventListener('change', e => { if (S.loft && e.target.id === 'lfSmooth') { S.loft.smooth = e.target.checked; store.set('f3lsm', S.loft.smooth); drawLoft(); renderInspector(); } });
+function loftTap(hits) {   // clic nella vista durante il loft: linee di uno schizzo o faccia piana
+  const lines = []; scene.traverse(o => { if (o.userData.kept && o.userData.skid && o.visible) lines.push(o); });
+  const lh = lines.length ? ray.intersectObjects(lines, false)[0] : null, bh = hits.find(x => x.object.userData.id);
+  if (lh && (!bh || lh.distance <= bh.distance + 0.5)) { const s = S.sketches.find(x => x.id === lh.object.userData.skid); if (s && skClosedLoops(s).length) { loftToggle({ k: 'sk', id: s.id }); return; } }
+  if (!bh) return; const n = node(bh.object.userData.id), fid = faceFromHit(n, bh);
+  if (!PLANAR(fid)) { toast('Per il loft scegli una faccia piana'); return; }
+  loftToggle({ k: 'face', id: n.id, fid });
+}
+
 
 /* porta sul piano */
 function layOnBed() {
@@ -1897,8 +2057,8 @@ function startMode(m) {
   $('#mbText').textContent = m.kind === 'mate' ? 'Tocca la faccia dell\'altro oggetto su cui appoggiarlo' : 'Tocca l\'oggetto a cui aggiungerlo';
   $('#mbJoinL').style.display = m.kind === 'mate' ? '' : 'none'; $('#mbOk').style.display = 'none';
 }
-function endMode() { S.mode = null; if (S.cut) return; $('#modebar').classList.remove('on'); }
-$('#mbCancel').onclick = () => { if (S.cut) { endCut(); changed(); } else endMode(); };
+function endMode() { S.mode = null; if (S.cut || S.loft) return; $('#modebar').classList.remove('on'); }
+$('#mbCancel').onclick = () => { if (S.cut) { endCut(); changed(); } else if (S.loft) { endLoft(); renderInspector(); updateGizmos(); } else endMode(); };
 
 $('#insp').addEventListener('change', e => {
   const t = e.target; if (S.tool === 'sketch') { sketchPanelChange(t); return; }
@@ -2017,6 +2177,7 @@ $('#insp').addEventListener('click', e => {
   if (a === 'desel') { clearSel(); changed(); }
   else if (a === 'fix') fixImperfections();
   else if (a === 'split') splitSel();
+  else if (a === 'loft') startLoft();
   else if (a === 'hide') hideSel();
   else if (a === 'showall') showAll();
   else if (a === 'bed') layOnBed();
@@ -2056,6 +2217,7 @@ function setTool(t, force) {
   if (S.tool === 'sketch' && t !== 'sketch') endSketch();
   if (S.tool === 'measure' && t !== 'measure') { S.measure = []; drawMeasure(); }
   if (S.cut && t !== 'select') endCut();
+  if (S.loft && t !== 'select') endLoft();
   if (t === 'area' && S.tool !== 'area') S.areaBack = ['move', 'rotate', 'scale'].includes(S.tool) ? S.tool : 'select';
   S.tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
@@ -2246,8 +2408,8 @@ function drawKeptSketches() {
     if (s.host && !node(s.host)) { if (s.wf) s.f = s.wf; s.host = null; }   // ospite eliminato: lo schizzo resta dov'era
     const h = s.host && node(s.host); if (h) s.wf = frameOut(skWorld(s));
     if (!S.showSk || s.hid || S.preview || (S.tool === 'sketch' && SKD.skid === s.id)) continue;
-    if (h) { const m = meshById[h.id]; if (!m) continue; const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; l.userData.kept = true; m.add(l); }
-    else { const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; skKeepGroup.add(l); }
+    if (h) { const m = meshById[h.id]; if (!m) continue; const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; l.userData.kept = true; l.userData.skid = s.id; m.add(l); }
+    else { const l = new LineSegments2(skKeptGeo(s, frameIn(s.f)), skKeepMat); l.renderOrder = 3; l.userData.kept = true; l.userData.skid = s.id; skKeepGroup.add(l); }
   }
 }
 const coplanar = (A, B) => A.n.dot(B.n) > 0.999 && Math.abs(B.o.clone().sub(A.o).dot(A.n)) < 0.02;
@@ -3521,6 +3683,7 @@ function onTap(e) {
     const ms = cutSet() || [], hh = hits.find(x => ms.some(m => m.id === x.object.userData.id)), R = hh && cutRange();
     if (R) setCutAt(Math.round((hh.point.getComponent(R.i) - R.c) * 10) / 10); return;
   }
+  if (S.loft) { loftTap(hits); return; }
   // raggi X: cliccando di nuovo nello stesso punto si passa all'oggetto/faccia successivo lungo il raggio
   const bh = hits.filter(x => x.object.userData.id); let h = bh[0], cyc = null;
   if (S.xray && bh.length > 1 && lastTap && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 6 && Date.now() - lastTap.t < 4000) {
@@ -3759,7 +3922,7 @@ const ACTIONS = [
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
-    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
+    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['loft', 'Loft tra profili', () => startLoft()], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
     ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['dims', 'Quote (misure cliccabili)', toggleDims], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
@@ -3858,6 +4021,10 @@ addEventListener('keydown', e => {
     if (k === 'enter') { e.preventDefault(); doCut(); return; }
     if (k === 'escape') { endCut(); changed(); return; }
     if (['x', 'y', 'z'].includes(k) && !e.ctrlKey && !e.metaKey && !e.altKey) { S.cut.ax = k; S.cut.at = 0; store.set('f3sax', k); drawCut(); renderInspector(); return; }
+  }
+  if (S.loft) {
+    if (k === 'enter') { e.preventDefault(); doLoft(); return; }
+    if (k === 'escape') { endLoft(); renderInspector(); updateGizmos(); return; }
   }
   if (S.wallEdit && (k === 'delete' || k === 'backspace')) { e.preventDefault(); const n = node(S.wallEdit); if (n && WED.sel >= 0) wallDelPt(n); return; }
   if (S.wallEdit && k === 'escape') { if (WED.sel >= 0) { WED.sel = -1; renderInspector(); } else closeWall(); return; }

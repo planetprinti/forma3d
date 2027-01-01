@@ -53,6 +53,7 @@ button{cursor:pointer}
  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
  <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 20h18M12 3v11M8 10l4 4 4-4"/><rect x="7" y="15" width="10" height="3" rx="1"/></symbol>
  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20L16 8M14 6l4 4M18 3v3M16.5 4.5h3M21 9v2M20 10h2M10 3v2M9 4h2"/></symbol>
+ <symbol id="i-loft" viewBox="0 0 24 24"><rect x="4" y="17" width="16" height="4" rx="1"/><circle cx="12" cy="5" r="2.6"/><path d="M4.5 17L9.6 6.2M19.5 17L14.4 6.2"/></symbol>
  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.2 8.2L20 20M8.2 15.8L20 4"/></symbol>
  <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="7.5" height="7" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="3" y="14" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="14" width="7.5" height="6" rx="1.5"/></symbol>
  <symbol id="i-area" viewBox="0 0 24 24"><path d="M3 6V4.5A1.5 1.5 0 0 1 4.5 3H6M10 3h3M17 3h.5A1.5 1.5 0 0 1 19 4.5V6M3 10v3M3 17v.5A1.5 1.5 0 0 0 4.5 19H6M10 19h1"/><path d="M13 12l8 3.5-3.4 1.1L16.5 20z"/></symbol>
@@ -230,6 +231,7 @@ button{cursor:pointer}
    <button class="ib" id="tWall" title="Modifica pareti: disegna il profilo laterale dell'oggetto selezionato (onde, botte, svasatura…)"><svg class="ic"><use href="#i-wall"/></svg></button>
    <div class="sep"></div>
    <button class="ib" data-tool="sketch" title="Schizzo + estrusione"><svg class="ic"><use href="#i-sketch"/></svg></button>
+   <button class="ib" id="tLoft" title="Loft: un solido che passa da un profilo all'altro (schizzi salvati o facce piane)"><svg class="ic"><use href="#i-loft"/></svg></button>
    <button class="ib" data-tool="measure" title="Misura distanza"><svg class="ic"><use href="#i-ruler"/></svg></button>
    <div class="sep"></div>
    <button class="ib" id="tBed" title="Porta sul piano: appoggia la selezione (o la faccia selezionata) sul piatto"><svg class="ic"><use href="#i-bed"/></svg></button>
@@ -405,6 +407,7 @@ button{cursor:pointer}
   <li><b>Scrivania</b>: ogni progetto si salva da solo, con la sua anteprima. Dalla scrivania li vedi tutti, li apri, rinomini, duplichi o elimini. Sono conservati in questo browser: per un backup usa ☰ → Esporta progetto.</li>
   <li><b>Porta sul piano</b>: appoggia sul piatto il corpo selezionato; se hai selezionato una faccia, ruota il pezzo e lo appoggia su quella faccia.</li>
   <li><b>Nascondi</b> (occhio sbarrato in alto, accanto alla trasparenza; Maiusc+H): toglie dalla vista l'oggetto selezionato, che resta nel progetto e nell'esportazione. Il pulsante diventa arancione finché c'è qualcosa di nascosto: ripremuto, mostra di nuovo gli oggetti. Nel pannello del progetto l'occhio accanto a ogni oggetto lo mostra o nasconde; «Mostra tutti» (Maiusc+Alt+H) li fa ricomparire.</li>
+  <li><b>Loft</b> (icona col quadrato e il cerchio, nella barra a sinistra): crea un solido che passa da un profilo all'altro. I profili sono gli <b>schizzi salvati</b> (dall'elenco nel pannello, o cliccando le loro linee arancioni) e le <b>facce piane</b> dei corpi (clic sulla faccia); un nuovo profilo va da solo al suo posto nella sequenza, ↑ cambia l'ordine, × lo toglie. Conta il contorno esterno di ogni profilo, su piani diversi. Con tre o più profili il passaggio può essere morbido. «Nuovo corpo» o «Foro»; Invio crea il loft, Esc annulla. Il risultato è un corpo a forma fissa: per cambiarlo modifica gli schizzi e rifallo.</li>
   <li><b>Dividi</b> (forbici): taglia in due il corpo o il pezzo selezionato. Compare un piano rosso: trascinalo col mouse (o col dito), spostalo con le frecce (Maiusc = ×10) o clicca sul pezzo nel punto dove tagliare; X, Y, Z cambiano l'orientamento, la posizione esatta e la distanza tra le metà si scrivono nell'ispettore. Invio taglia, Esc annulla.</li>
   <li><b>Correggi imperfezioni</b>: raddrizza i contorni disegnati a mano (lati quasi dritti o quasi a 90° diventano esatti), mette in squadra rotazioni quasi a 90° e arrotonda misure tipo 19,98 a 20.</li>
   <li><b>Corpi separati</b>: ogni oggetto resta un corpo a sé. Si uniscono solo se premi «Aggiungi al pezzo». Nell'anteprima ogni parte ha il suo colore; i fori tolgono materiale dai corpi che attraversano.</li>
