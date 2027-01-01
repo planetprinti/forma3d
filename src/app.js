@@ -274,13 +274,19 @@ let CSG = null, csgPendingGeo = false, bvhGeoUsed = false;
    (fondi o cime alla stessa quota). Se non si carica, o un corpo non è chiuso (STL difettoso), si ripiega su three-bvh-csg. */
 let MF = null;
 function toMF(g, own) {   // geometria → Manifold (vertici saldati); own = lista dove registrare gli oggetti da liberare
-  const a = (g.index ? g.toNonIndexed() : g).attributes.position.array, map = new Map(), vp = [], tv = [];
-  const vid = i => { const k = Math.round(a[i] * 1e4) + ',' + Math.round(a[i + 1] * 1e4) + ',' + Math.round(a[i + 2] * 1e4); let v = map.get(k); if (v === undefined) { v = vp.length / 3; map.set(k, v); vp.push(a[i], a[i + 1], a[i + 2]); } return v; };
-  for (let i = 0; i < a.length; i += 9) { const x = vid(i), y = vid(i + 3), z = vid(i + 6); if (x !== y && y !== z && x !== z) tv.push(x, y, z); }
-  const mesh = new MF.Mesh({ numProp: 3, vertProperties: new Float32Array(vp), triVerts: new Uint32Array(tv) }); mesh.merge();
-  const m = new MF.Manifold(mesh); own.push(m);
-  if (m.status() !== 'NoError' || m.isEmpty()) throw new Error('corpo non chiuso: ' + m.status());
-  return m;
+  /* se i vertici non combaciano esattamente (STL, giunzioni), si riprova saldando con tolleranze più larghe: 0,1 µm → 1 µm → 10 µm → 0,1 mm */
+  const a = (g.index ? g.toNonIndexed() : g).attributes.position.array; let last = '';
+  for (const q of [1e4, 1e3, 1e2, 1e1]) {
+    const map = new Map(), vp = [], tv = [];
+    const vid = i => { const k = Math.round(a[i] * q) + ',' + Math.round(a[i + 1] * q) + ',' + Math.round(a[i + 2] * q); let v = map.get(k); if (v === undefined) { v = vp.length / 3; map.set(k, v); vp.push(a[i], a[i + 1], a[i + 2]); } return v; };
+    for (let i = 0; i < a.length; i += 9) { const x = vid(i), y = vid(i + 3), z = vid(i + 6); if (x !== y && y !== z && x !== z) tv.push(x, y, z); }
+    let m;
+    try { const mesh = new MF.Mesh({ numProp: 3, vertProperties: new Float32Array(vp), triVerts: new Uint32Array(tv) }); mesh.merge(); m = new MF.Manifold(mesh); own.push(m); }
+    catch (e) { last = String(e?.message || e); continue; }
+    if (m.status() === 'NoError' && !m.isEmpty()) return m;
+    last = m.status();
+  }
+  throw new Error('corpo non chiuso: ' + last);
 }
 function fromMF(m) {
   const mesh = m.getMesh(), vp = mesh.vertProperties, tv = mesh.triVerts, np = mesh.numProp, out = new Float32Array(tv.length * 3); let n = 0;
@@ -464,7 +470,7 @@ function buildGeo(n, D) {
   else if (D.k === 'lathe') g = buildLathe(n, D);
   else if (n.type === 'sphere') { g = new THREE.SphereGeometry(p.r, 48, 32); smooth = false; }
   else if (n.type === 'torus') { g = new THREE.TorusGeometry(p.R, Math.min(p.r, p.R * 0.99), 24, 72); smooth = false; }
-  else if (n.type === 'mesh') { const m = meshStore[n.mid]; g = m ? m.geo.clone().scale(p.sx, p.sy, p.sz) : new THREE.BoxGeometry(1, 1, 1); smooth = false; }
+  else if (n.type === 'mesh') { const m = meshStore[n.mid]; g = m ? m.geo.clone().scale(p.sx, p.sy, p.sz) : new THREE.BoxGeometry(1, 1, 1); if (m && !D.tap && !D.wall) g = meshShade(g); smooth = false; }
   else g = new THREE.BoxGeometry(10, 10, 10);
   if (D.tap) { tapGeo(g, D); if (!smooth) g.computeVertexNormals(); }
   if (D.wall) { if (g.attributes.normal) g.deleteAttribute('normal'); wallPrep(g, D); g = wallGeo(g, D); smooth = true; }
@@ -495,7 +501,7 @@ function geoOf(n) {
   const k = JSON.stringify([n.type, n.p, n.pts, n.mods, n.mid, n.tap, n.wall]);
   let e = gcache.get(k);
   if (e) { gcache.delete(k); gcache.set(k, e); return e; }   // in coda = usata di recente
-  const D = describe(n), g = buildGeo(n, D); e = { g, D, E: edgeLines(n, D), edges: featureEdges(g, 28) }; gcache.set(k, e);
+  const D = describe(n), g = buildGeo(n, D); e = { g, D, E: edgeLines(n, D), edges: n.type === 'mesh' && !D.tap && !D.wall ? regionEdges(g) : featureEdges(g, 28) }; gcache.set(k, e);
   if (gcache.size > 200) { const [k0, e0] = gcache.entries().next().value; gcache.delete(k0); dropGeo(e0); }
   return e;
 }
@@ -517,30 +523,69 @@ function segNormal(P, Q) { const dx = Q[0] - P[0], dy = Q[1] - P[1], L = Math.hy
    id 'rp<t>' = faccia piana, 'rc<t>' = superficie curva (t = primo triangolo della regione) */
 const meshRegCache = new WeakMap(), mkey = v => `${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`;
 function meshRegions(g) {
+  /* facce di una mesh: triangoli vicini con normali simili (< 16°). I triangoli sottilissimi che restano lungo i tagli
+     (larghi < 0,01 mm) hanno una normale poco affidabile: non decidono niente, vanno alla faccia con cui hanno il lato più lungo.
+     Alla fine le facce piane vicine sullo stesso piano si uniscono (così una «riga» non divide mai una faccia). */
   let R = meshRegCache.get(g); if (R) return R;
   const pos = g.getAttribute('position'), ix = g.index, T = Math.floor((ix ? ix.count : pos.count) / 3), P = k => V3().fromBufferAttribute(pos, ix ? ix.getX(k) : k);
-  const nrm = new Float32Array(T * 3), area = new Float32Array(T), edges = new Map(), A = V3(), B = V3();
+  const nrm = new Float32Array(T * 3), area = new Float32Array(T), sl = new Uint8Array(T), edges = new Map(), A = V3(), B = V3(), off = new Float64Array(T);
   for (let t = 0; t < T; t++) {
     const a = P(3 * t), b = P(3 * t + 1), c = P(3 * t + 2), cr = A.subVectors(b, a).cross(B.subVectors(c, a)), l = cr.length();
-    area[t] = l / 2; if (l > 0) cr.divideScalar(l); nrm[3 * t] = cr.x; nrm[3 * t + 1] = cr.y; nrm[3 * t + 2] = cr.z;
-    const ks = [mkey(a), mkey(b), mkey(c)];
-    for (let e = 0; e < 3; e++) { const k1 = ks[e], k2 = ks[(e + 1) % 3]; if (k1 === k2) continue; const ek = k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1; let L = edges.get(ek); if (!L) edges.set(ek, L = []); L.push(t); }
+    const L = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+    area[t] = l / 2; if (l > 0) cr.divideScalar(l); nrm[3 * t] = cr.x; nrm[3 * t + 1] = cr.y; nrm[3 * t + 2] = cr.z; off[t] = cr.dot(a);
+    if (l < 1e-9 || l / (L || 1) < 0.01) sl[t] = 1;
+    const ps = [a, b, c], ks = [mkey(a), mkey(b), mkey(c)];
+    for (let e = 0; e < 3; e++) { const k1 = ks[e], k2 = ks[(e + 1) % 3]; if (k1 === k2) continue; const ek = k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1; let E = edges.get(ek); if (!E) edges.set(ek, E = { t: [], len: ps[e].distanceTo(ps[(e + 1) % 3]), a: ps[e], b: ps[(e + 1) % 3] }); E.t.push(t); }
   }
   const par = new Int32Array(T); for (let i = 0; i < T; i++) par[i] = i;
   const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); };
-  const cosT = Math.cos(16 * D2R), tiny = 1e-7;
-  for (const L of edges.values()) for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
-    const a = L[i], b = L[j]; if (area[a] < tiny || area[b] < tiny) { join(a, b); continue; }
-    if (nrm[3 * a] * nrm[3 * b] + nrm[3 * a + 1] * nrm[3 * b + 1] + nrm[3 * a + 2] * nrm[3 * b + 2] > cosT) join(a, b);
-  }
+  const cosT = Math.cos(16 * D2R), dotT = (a, b) => nrm[3 * a] * nrm[3 * b] + nrm[3 * a + 1] * nrm[3 * b + 1] + nrm[3 * a + 2] * nrm[3 * b + 2];
+  for (const E of edges.values()) { const L = E.t; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const a = L[i], b = L[j]; if (!sl[a] && !sl[b] && dotT(a, b) > cosT) join(a, b); } }
+  /* triangoli sottili: alla faccia del vicino col lato in comune più lungo (anche a catena) */
+  const done = new Uint8Array(T); for (let t = 0; t < T; t++) if (!sl[t]) done[t] = 1;
+  for (let pass = 0, left = true; pass < 8 && left; pass++) { left = false; const best = new Map();
+    for (const E of edges.values()) for (const a of E.t) { if (done[a]) continue; for (const b of E.t) if (b !== a && done[b]) { const cur = best.get(a); if (!cur || E.len > cur.len) best.set(a, { b, len: E.len }); } }
+    for (const [a, { b }] of best) { join(a, b); done[a] = 1; }
+    for (let t = 0; t < T; t++) if (!done[t]) { left = true; break; } }
+  /* facce piane sullo stesso piano che si toccano: una sola */
+  const stat = () => { const S = new Map(); for (let t = 0; t < T; t++) { if (sl[t]) continue; const r = find(t); let s = S.get(r); if (!s) S.set(r, s = { n: V3(), d: 0, w: 0, flat: true, t0: t }); s.n.x += nrm[3 * t] * area[t]; s.n.y += nrm[3 * t + 1] * area[t]; s.n.z += nrm[3 * t + 2] * area[t]; s.d += off[t] * area[t]; s.w += area[t]; }
+    for (const s of S.values()) { s.n.normalize(); s.d /= s.w || 1; }
+    for (let t = 0; t < T; t++) { if (sl[t]) continue; const s = S.get(find(t)); if (nrm[3 * t] * s.n.x + nrm[3 * t + 1] * s.n.y + nrm[3 * t + 2] * s.n.z < 0.9998) s.flat = false; }
+    return S; };
+  const St = stat();
+  for (const E of edges.values()) { if (E.t.length !== 2) continue; const ra = find(E.t[0]), rb = find(E.t[1]); if (ra === rb) continue; const sa = St.get(ra), sb = St.get(rb);
+    if (sa && sb && sa.flat && sb.flat && sa.n.dot(sb.n) > 0.9998 && Math.abs(sa.d - sb.d) < 0.01) join(ra, rb); }
   const groups = new Map(); for (let t = 0; t < T; t++) { const r = find(t); let G = groups.get(r); if (!G) groups.set(r, G = []); G.push(t); }
   const of = new Int32Array(T), list = [], byId = new Map();
   for (const tris of groups.values()) {
-    const n = V3(); tris.forEach(t => n.add(V3(nrm[3 * t], nrm[3 * t + 1], nrm[3 * t + 2]).multiplyScalar(area[t]))); n.normalize();
-    const planar = tris.every(t => area[t] < tiny || nrm[3 * t] * n.x + nrm[3 * t + 1] * n.y + nrm[3 * t + 2] * n.z > 0.9998);
-    const reg = { id: (planar ? 'rp' : 'rc') + tris[0], tris, planar }; tris.forEach(t => of[t] = list.length); list.push(reg); byId.set(reg.id, reg);
+    const real = tris.filter(t => !sl[t]), use = real.length ? real : tris;
+    const n = V3(); use.forEach(t => n.add(V3(nrm[3 * t], nrm[3 * t + 1], nrm[3 * t + 2]).multiplyScalar(area[t] || 1e-9))); n.normalize();
+    const planar = use.every(t => nrm[3 * t] * n.x + nrm[3 * t + 1] * n.y + nrm[3 * t + 2] * n.z > 0.9998);
+    const reg = { id: (planar ? 'rp' : 'rc') + use[0], tris, planar, n }; tris.forEach(t => of[t] = list.length); list.push(reg); byId.set(reg.id, reg);
   }
-  R = { of, list, byId, nrm, area, P }; meshRegCache.set(g, R); return R;
+  R = { of, list, byId, nrm, area, P, sl, edges }; meshRegCache.set(g, R); return R;
+}
+const SHADE_MAX = 300000;   // oltre questi triangoli (STL enormi) niente facce per regioni: troppo lento
+/* ombre pulite: nelle facce piane la normale è quella della faccia (perfettamente piatta), nelle curve è la media
+   dei triangoli della stessa faccia attorno al vertice (liscia ma con gli spigoli vivi ai bordi). Restituisce una geometria senza indice. */
+function meshShade(g0) {
+  const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position.array, T = p.length / 9;
+  if (T > SHADE_MAX) { if (!g.attributes.normal) g.computeVertexNormals(); return g; }
+  const R = meshRegions(g), out = new Float32Array(p.length), acc = new Map(), key = (i, r) => Math.round(p[i] * 1e3) + ',' + Math.round(p[i + 1] * 1e3) + ',' + Math.round(p[i + 2] * 1e3) + '|' + r;
+  for (let t = 0; t < T; t++) { const r = R.of[t], reg = R.list[r]; if (reg.planar || R.sl[t]) continue; const w = R.area[t];
+    for (let k = 0; k < 3; k++) { const kk = key(t * 9 + k * 3, r); let v = acc.get(kk); if (!v) acc.set(kk, v = [0, 0, 0]); v[0] += R.nrm[3 * t] * w; v[1] += R.nrm[3 * t + 1] * w; v[2] += R.nrm[3 * t + 2] * w; } }
+  for (let t = 0; t < T; t++) { const r = R.of[t], reg = R.list[r];
+    for (let k = 0; k < 3; k++) { const i = t * 9 + k * 3; let x, y, z;
+      if (reg.planar) ({ x, y, z } = reg.n); else { const v = acc.get(key(i, r)); if (v) { const l = Math.hypot(...v) || 1; x = v[0] / l; y = v[1] / l; z = v[2] / l; } else ({ x, y, z } = reg.n); }
+      out[i] = x; out[i + 1] = y; out[i + 2] = z; } }
+  g.setAttribute('normal', new THREE.BufferAttribute(out, 3)); return g;
+}
+/* spigoli disegnati = confini tra facce vere (mai righe dentro una faccia) */
+function regionEdges(g) {
+  const T = (g.index ? g.index.count : g.attributes.position.count) / 3; if (T > SHADE_MAX) return featureEdges(g, 30);
+  const R = meshRegions(g), out = [];
+  for (const E of R.edges.values()) { const rs = new Set(E.t.map(t => R.of[t])); if (rs.size > 1 || E.t.length === 1) out.push(E.a.x, E.a.y, E.a.z, E.b.x, E.b.y, E.b.z); }
+  const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); return e;
 }
 function meshFaceInfo(n, fid, g) {
   const R = meshRegions(g), reg = R.byId.get(fid); if (!reg) return null;
@@ -1002,7 +1047,7 @@ function resultPlan() {   // disegna i pezzi calcolati; restituisce id → 'prox
       if (nw.length) setTimeout(() => toast(`«${nw[0].name}» è tutto dentro ${hs.length === 1 ? 'il foro «' + hs[0].name + '»' : 'dei fori'}: nel pezzo finito non c'è (si vede in grigio). Sposta o elimina il foro.`, 6000), 0);
       continue;
     }
-    e.disp ||= (() => { const g = creasedNormals(e.geo, 30); return { g, edges: featureEdges(g, 30) }; })();
+    e.disp ||= (() => { const g = meshShade(e.geo.clone()); return { g, edges: regionEdges(g) }; })();
     const lv = Math.max(...mem.map(selLevelOf)), m0 = mem.find(x => !x.isx) || mem[0];
     const m = new THREE.Mesh(e.disp.g, solidMat(m0.color || COLORS[0], lv)); m.castShadow = !S.xray; m.add(new THREE.LineSegments(e.disp.edges, edgeMat));
     m.userData.ids = [...mem, ...hs].map(x => x.id); resGroup.add(m);
@@ -1152,19 +1197,25 @@ function attachHoles(silent) {
 /* un foro che taglia davvero un pezzo lo «consuma»: il pezzo diventa un nuovo oggetto (mesh con la forma tagliata) e il foro sparisce.
    Gira in changed() dopo le modifiche dell'utente, non dopo annulla/ripeti o l'apertura di un progetto (noBake). */
 let noBake = false;
+const bakeWarned = new Set();
 function bakeHoles() {
+  if (!MF) return;   // Manifold non ancora caricato: si fonde alla prossima modifica
   attachHoles(true);
   const keys = new Set(S.nodes.filter(h => h.hole && !h.cut && !h.hid).map(holeScope).filter(Boolean)), done = [];
   for (const k of keys) {
     const ms = S.nodes.filter(x => x.g === k), sol = ms.filter(x => !x.hole && !x.cut && !x.isx);
     if (!sol.length || ms.some(x => x.hid)) continue;
     const hs = ms.filter(x => x.hole && !x.cut && sol.some(y => cutsInto(x, y))); if (!hs.length) continue;
-    let geo; try { geo = partGeo(ms.filter(x => !x.hole), ms.filter(x => x.hole), csgEval()).geo; } catch (e) { console.warn(e); continue; }
+    /* solo con Manifold: il ripiego (three-bvh-csg) lascia righe e facce spezzate, e fonderlo le renderebbe definitive. Senza Manifold il foro resta modificabile */
+    let geo; try { const mem = ms.filter(x => !x.hole), I = new Map(); mem.filter(x => x.isx).forEach(x => { if (!I.has(x.isx)) I.set(x.isx, []); I.get(x.isx).push(x); });
+      let base = mem.filter(x => !x.isx); const sets = [...I.values()]; if (!base.length) base = sets.shift();
+      geo = mfBool(base.map(bakedGeo), ms.filter(x => x.hole).map(bakedGeo), sets.map(set => set.map(bakedGeo))); } catch (e) { console.warn(e); geo = null; }
+    if (!geo) { if (!bakeWarned.has(k)) { bakeWarned.add(k); setTimeout(() => toast(`Il foro su «${sol[0].name}» resta modificabile: l'oggetto non è un solido chiuso (STL difettoso?), quindi non lo fondo per non rovinare le facce`, 6000), 0); } continue; }
     const pos = geo?.getAttribute('position'); if (!pos || pos.count < 12) continue;   // il foro toglie tutto: resta il pezzo «mangiato» da vedere
     const ids = ms.map(x => x.id), sks = S.sketches.filter(sk => ids.includes(sk.host)).map(sk => [sk, skWorld(sk)]);
     const wasSel = ids.includes(S.sel) || S.msel.some(id => ids.includes(id));
     const [n] = bakePiece(ms, geo); delete n.g; n.baked = 1;
-    if (sol.length === 1 && !/ forato$/.test(sol[0].name)) n.name = sol[0].name + ' forato';
+    if (sol.length === 1) n.name = / forato$/.test(sol[0].name) ? sol[0].name : sol[0].name + ' forato';
     sks.forEach(([sk, F]) => { sk.host = n.id; sk.f = skLocal(F, n); });
     if (wasSel) { S.msel = S.msel.filter(id => !ids.includes(id)); S.sel = n.id; S.face = null; S.edges = []; S.fsel = []; if (S.level === 'face' || S.level === 'edge') S.level = 'body'; }
     done.push([n, hs]);
@@ -1198,7 +1249,7 @@ const volumeOf = g => Math.abs(signedVol(g));
 let lastStats = null;
 const OVER = Math.cos(45 * D2R);
 function previewMesh(part) {
-  const g = creasedNormals(part.geo, 30); const pos = g.attributes.position;
+  const g = meshShade(part.geo.clone()); const pos = g.attributes.position;
   const col = new Float32Array(pos.count * 3), base = new THREE.Color(part.color), red = new THREE.Color(0xe5484d);
   const a = V3(), b = V3(), c = V3(), n = V3(), t = V3(); let over = 0; const showOver = $('#pbOver').checked;
   for (let i = 0; i < pos.count; i += 3) {
@@ -1209,7 +1260,7 @@ function previewMesh(part) {
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const m = new THREE.Mesh(g, M.prev);
-  m.castShadow = true; m.add(new THREE.LineSegments(featureEdges(g, 30), edgeMat));
+  m.castShadow = true; m.add(new THREE.LineSegments(regionEdges(g), edgeMat));
   return { m, over };
 }
 function scheduleCSG() {
@@ -1284,7 +1335,7 @@ function renderMultiPanel(el) {
   <h4>Azioni</h4>
   <div class="row"><button class="btn sm" data-act="m-join">Unisci in un pezzo</button>${anyG || ns.some(x => x.type === 'mesh') ? '<button class="btn sm" data-act="separate" title="Ogni pezzo composto torna in corpi indipendenti; un STL con più parti staccate diventa un corpo per parte">Separa</button>' : ''}${anyG ? '<button class="btn sm" data-act="m-unjoin">Separa dai pezzi</button>' : ''}</div>
   <div class="row"><button class="btn sm" data-act="bed">Porta sul piano</button><button class="btn sm" data-act="dup">Duplica</button><button class="btn sm" data-act="hide" title="Maiusc+H">Nascondi</button><button class="btn sm" data-act="fix">Correggi imperfezioni</button><button class="btn sm red" data-act="del">Elimina</button></div>
-  <p class="hint">Alt+clic su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
+  <p class="hint">Maiusc+clic (o Ctrl+clic, o Alt+clic) su un oggetto lo aggiunge o lo toglie. Alt+trascina (o lo strumento Riquadro) seleziona tutto ciò che il riquadro tocca; con Maiusc aggiunge alla selezione. I corpi restano separati finché non premi «Unisci in un pezzo».</p>`;
 }
 const ALICON = (ax, m) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" style="margin-right:4px;${ax === 2 ? 'transform:rotate(-90deg)' : ax === 1 ? 'transform:rotate(90deg)' : ''}"><rect x="${m === 0 ? 1 : m === 1 ? 7.25 : 13.5}" y="1" width="1.5" height="14"/><rect x="${m === 0 ? 3 : m === 1 ? 4 : 5}" y="3.5" width="${m === 1 ? 8 : 8}" height="3" rx=".6" opacity=".75"/><rect x="${m === 0 ? 3 : m === 1 ? 5.5 : 8}" y="9.5" width="5" height="3" rx=".6" opacity=".75"/></svg>`;
 /* elenco degli schizzi memorizzati (pannello Progetto e pannello del corpo ospite) */
@@ -1537,14 +1588,14 @@ function bakePiece(ms, geo0) {   // un pezzo con fori/intersezioni → un solo c
   const geo = geo0 || partGeo(mem, hs, csgEval()).geo; geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3());
   const g = geo.clone().translate(-c.x, -c.y, -c.z); g.deleteAttribute('normal'); g.computeVertexNormals();
   const mid = uid(); meshStore[mid] = { geo: g }; const m0 = mem.find(x => !x.isx) || ms[0];
-  const n = { id: uid(), name: (ms.length > 1 ? 'Pezzo ' : '') + m0.name, type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: false, color: m0.color || COLORS[0], mid };
+  const n = { id: uid(), name: (ms.filter(x => !x.hole).length > 1 ? 'Pezzo ' : '') + m0.name.replace(/^(Pezzo )+/, ''), type: 'mesh', p: { sx: 1, sy: 1, sz: 1 }, pos: [c.x, c.y, c.z].map(r2), rot: [0, 0, 0], hole: false, color: m0.color || COLORS[0], mid };
   n.src = structuredClone(ms); n.srcM = matOf(n).toArray().map(r4);   // ricetta: i corpi d'origine e dove stava il pezzo (per ricostruirlo dallo schizzo)
   if (ms.length === 1 && ms[0].g) n.g = ms[0].g;
   S.nodes.splice(S.nodes.indexOf(ms[0]), 1, n); S.nodes = S.nodes.filter(x => !ms.includes(x)); return [n];
 }
 const BOOL = { union: 'Unisci', isect: 'Interseca', cut: 'Taglia' };
 function boolOp(kind, tk) {
-  const U = selPieces(); if (U.length < 2) { toast('Seleziona almeno due oggetti: Alt+clic su ciascuno o un riquadro'); return; }
+  const U = selPieces(); if (U.length < 2) { toast('Seleziona almeno due oggetti: Maiusc+clic su ciascuno o un riquadro'); return; }
   const T = U.find(u => u.key === tk) || U[0], tools = U.filter(u => u !== T);
   if (!T.solid) { toast('L\'oggetto principale deve essere un solido, non un foro'); return; }
   const mixed = u => u.ms.some(x => x.hole || x.isx);
@@ -1565,7 +1616,7 @@ function boolOp(kind, tk) {
 }
 function boolHTML() {
   const U = selPieces();
-  if (U.length < 2) return '<p class="hint" style="margin:0">Seleziona almeno due oggetti: Alt+clic su ciascuno, oppure Alt+trascina un riquadro (o lo strumento Riquadro).</p>';
+  if (U.length < 2) return '<p class="hint" style="margin:0">Seleziona almeno due oggetti: Maiusc+clic su ciascuno, oppure Alt+trascina un riquadro (o lo strumento Riquadro).</p>';
   const T = U[0], ic = k => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5">${k === 'union' ? '<path d="M9 6a6 6 0 0 1 3 .8A6 6 0 1 1 12 17.2 6 6 0 1 1 9 6z" fill="currentColor" fill-opacity=".35"/>' : k === 'isect' ? '<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><path d="M12 6.8a6 6 0 0 1 0 10.4 6 6 0 0 1 0-10.4z" fill="currentColor" fill-opacity=".55"/>' : '<path d="M9 6a6 6 0 0 1 3 .8 6 6 0 0 0 0 10.4A6 6 0 1 1 9 6z" fill="currentColor" fill-opacity=".35"/><circle cx="15" cy="12" r="6" stroke-dasharray="2 2"/>'}</svg>`;
   return `<div class="fld"><label>Oggetto principale</label><select id="boolT">${U.map(u => `<option value="${esc(u.key)}" ${u === T ? 'selected' : ''} ${u.solid ? '' : 'disabled'}>${esc(u.name)}</option>`).join('')}</select></div>
   <div class="bmenu">${Object.entries(BOOL).map(([k, l]) => `<button class="mi" data-bool="${k}">${ic(k)}<span><b>${l}</b><small>${k === 'union' ? 'Diventano un solo pezzo' : k === 'isect' ? 'Resta solo il volume in comune' : `Gli altri scavano l'oggetto principale`}</small></span></button>`).join('')}</div>`;
@@ -2836,7 +2887,7 @@ function skBool(kind) {   // union | sub | isect fra le forme chiuse scelte
 }
 /* trascinamento con lo strumento Seleziona */
 function skSelDown(e, q0, at) {
-  const sel = skMsel(), add = e.shiftKey || e.altKey;
+  const sel = skMsel(), add = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
   if (skOpt.mode === 'rot') {   // Ruota: trascina attorno al centro delle forme scelte (clic su una forma la sceglie)
     const L = skShapeHit(e, q0);
     if (L && add) { SKD.ms = SKD.ms.includes(L.pts) ? SKD.ms.filter(p => p !== L.pts) : [...SKD.ms, L.pts]; skDrag = { kind: 'none', ...at }; skChanged(); return true; }
@@ -2918,10 +2969,22 @@ function skInsert(i, t) {   // divide il segmento i in t (de Casteljau: la curva
 
 /* interazione: premi su un punto/maniglia = trascina; in modalità Curva premi nel vuoto = nuovo punto con maniglie */
 function skPointerDown(e) {
-  if (SKD.cal || SKD.pick || SKD.trace || skOpt.mode === 'meas' || e.button !== 0 || e.ctrlKey || e.metaKey) return false;
+  if (SKD.cal || SKD.pick || SKD.trace || skOpt.mode === 'meas' || e.button !== 0) return false;
   const q0 = skPlanePt(e); if (!q0) return false;
   if (Date.now() - skLastTap.tog < 280) { skDrag = { kind: 'none', x: e.clientX, y: e.clientY }; return true; }   // clic in più dopo un doppio clic: ignorato
   const at = { x: e.clientX, y: e.clientY, moved: false }, drawing = !SKD.closed && SKD.pts.length > 0;
+  /* Maiusc/Ctrl+clic su una forma, con qualsiasi strumento: la aggiunge (o toglie) alla selezione e passa a Seleziona.
+     Mentre si traccia un contorno Maiusc resta il blocco degli angoli; Ctrl+clic fuori dalle forme cambia la faccia */
+  const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+  if (mod && !SKD.edit && (skOpt.mode === 'sel' || skOpt.mode === 'rot' || !drawing)) {
+    const L = skShapeHit(e, q0);
+    if (L) { const first = skOpt.mode !== 'sel' && skOpt.mode !== 'rot';
+      if (first) { const keep = skMsel().map(X => X.pts); skSetMode('sel'); SKD.ms = keep; }
+      SKD.ms = SKD.ms.includes(L.pts) ? SKD.ms.filter(p => p !== L.pts) : [...SKD.ms, L.pts]; skDrag = { kind: 'none', ...at }; skChanged();
+      if (first && !store.get('f3skmsel', false)) { store.set('f3skmsel', true); toast('Più forme: Maiusc o Ctrl+clic aggiunge o toglie · trascina per spostarle tutte · L per tornare a disegnare', 5000); }
+      return true; }
+    if (e.ctrlKey || e.metaKey) return false;   // Ctrl+clic nel vuoto o su un'altra faccia: come prima (cambia faccia)
+  } else if (e.ctrlKey || e.metaKey) return false;
   if (skOpt.mode === 'sel' || skOpt.mode === 'rot') return skSelDown(e, q0, at);
   const h = skHit(e);
   if (h) { skDrag = { kind: h.what, i: h.i, ...at, snap: skState() }; return true; }
@@ -3324,7 +3387,7 @@ function renderSketchPanel(el) {
     if (ns) return `<div class="card" style="border-color:#22d3ee"><b>${ns > 1 ? ns + ' forme scelte' : '1 forma scelta'}</b>
     <div class="row" style="margin-top:6px">${B('copy', 'Copia', '', 'Ctrl+C')}${B('cut', 'Taglia', '', 'Ctrl+X')}${skClip ? B('paste', 'Incolla', '', 'Ctrl+V') : ''}${B('dup', 'Duplica', '', 'Ctrl+D')}${B('del', 'Elimina', 'red', 'Canc')}</div>
     ${ns > 1 ? `<div class="row" style="margin-top:6px">${B('union', 'Unisci', 'pri', 'Le forme diventano una sola')}${B('sub', 'Sottrai', '', 'La prima forma scelta viene tagliata dalle altre')}${B('isect', 'Interseca', '', 'Resta solo la parte in comune')}</div>` : ''}
-    <p class="hint" style="margin:6px 0 0">${skOpt.mode === 'rot' ? 'Trascina in qualsiasi punto per ruotare attorno al punto arancione (Maiusc = scatti di 15°).' : skOpt.mode === 'sel' ? 'Trascina dentro il riquadro per spostare; i quadratini ridimensionano (Maiusc = in proporzione, Alt = dal centro); il pallino arancione ruota (Maiusc = scatti di 15°). Maiusc+clic aggiunge o toglie una forma. Doppio clic su una forma = modifica i punti.' : 'Premi V (Sposta) per spostare, ridimensionare e ruotare col mouse, O (Ruota) per ruotare.'}${ns > 1 ? ' <b>Sottrai</b>: la prima forma scelta viene tagliata dalle altre.' : ''}</p></div>`;
+    <p class="hint" style="margin:6px 0 0">${skOpt.mode === 'rot' ? 'Trascina in qualsiasi punto per ruotare attorno al punto arancione (Maiusc = scatti di 15°).' : skOpt.mode === 'sel' ? 'Trascina dentro il riquadro per spostare; i quadratini ridimensionano (Maiusc = in proporzione, Alt = dal centro); il pallino arancione ruota (Maiusc = scatti di 15°). Maiusc o Ctrl+clic aggiunge o toglie una forma (anche dagli altri strumenti). Doppio clic su una forma = modifica i punti.' : 'Premi V (Sposta) per spostare, ridimensionare e ruotare col mouse, O (Ruota) per ruotare.'}${ns > 1 ? ' <b>Sottrai</b>: la prima forma scelta viene tagliata dalle altre.' : ''}</p></div>`;
     return skOpt.mode === 'sel' ? `<div class="card"><b>Sposta</b><div style="font-size:12.5px;line-height:1.45;margin-top:4px">Clic su una forma per sceglierla, <b>Maiusc+clic</b> per aggiungerne altre, trascina nel vuoto per prenderle con un riquadro. Ctrl+A = tutte.</div>${skClip ? `<div class="row" style="margin-top:6px">${B('paste', 'Incolla', 'pri', 'Ctrl+V')}</div>` : ''}</div>` : ''; })()}
   ${N > 1 || skMsel().length ? `<h4>${skMsel().length ? 'Trasforma le forme scelte' : 'Contorno attivo'}</h4><div class="row"><button class="btn sm" data-skact="lp-mx" title="Specchia a sinistra/destra">Specchia ↔</button><button class="btn sm" data-skact="lp-my" title="Specchia sopra/sotto">Specchia ↕</button><button class="btn sm" data-skact="lp-rot">Ruota 90°</button><button class="btn sm" data-skact="lp-center" title="Al centro della faccia">Centra</button>${SKD.closed ? '<button class="btn sm" data-skact="lp-dup">Duplica</button>' : ''}</div>
    <div class="card" style="margin-top:6px"><b>Sposta, ruota, scala, copia (misure esatte)</b>
@@ -3581,7 +3644,7 @@ function marqueeSelect(m) {
   const ids = m.add ? [...new Set([...selIds(), ...hits])] : hits;
   if (S.tool === 'area') setTool(S.areaBack || 'select');
   setMulti(ids); changed(); if (ids.length) openInsp();
-  toast(ids.length ? `${ids.length} ${ids.length === 1 ? 'oggetto selezionato' : 'oggetti selezionati'}` + (ids.length > 1 && m.mouse ? ' · Alt+clic per aggiungere o togliere' : '') : 'Nessun oggetto nel riquadro');
+  toast(ids.length ? `${ids.length} ${ids.length === 1 ? 'oggetto selezionato' : 'oggetti selezionati'}` + (ids.length > 1 && m.mouse ? ' · Maiusc+clic per aggiungere o togliere' : '') : 'Nessun oggetto nel riquadro');
 }
 /* menu del tasto destro: clic destro senza trascinare (trascinando col destro si sposta la vista) */
 let rcDown = null;
@@ -3697,7 +3760,13 @@ function onTap(e) {
     else { endMode(); commit(() => { joinInto(groupOf(src), tgt); S.level = 'part'; S.face = null; S.edges = []; }); toast('Aggiunto al pezzo: ora si muovono insieme'); }
     return;
   }
-  if (e.altKey) {                                                     // Alt+clic: aggiunge o toglie dalla selezione multipla
+  const ctrl0 = e.ctrlKey || e.metaKey, hid0 = h?.object.userData.id, cur0 = selIds();
+  /* più corpi: Alt+clic o Maiusc+clic aggiungono/tolgono; Ctrl+clic su un corpo diverso da quelli scelti (con corpi, non facce, scelti) lo aggiunge.
+     Ctrl+clic sullo stesso corpo, o senza niente di scelto, resta la scelta della faccia; Maiusc con uno spigolo scelto aggiunge spigoli */
+  const addBody = h && !cyc && (e.altKey || (e.shiftKey && !ctrl0 && S.level !== 'edge') ||
+    (ctrl0 && !e.shiftKey && cur0.length && !cur0.includes(hid0) && !selMoveSet().some(x => x.id === hid0) && !S.face && S.level !== 'edge' && S.filt !== 'face'));
+  if (addBody && !e.altKey && cur0.length === 1 && !store.get('f3msel', false)) { store.set('f3msel', true); setTimeout(() => toast('Più oggetti: Maiusc+clic (o Ctrl+clic su un altro oggetto) aggiunge o toglie · Ctrl+clic su un oggetto già scelto sceglie la faccia', 5500), 0); }
+  if (e.altKey || addBody) {                                          // aggiunge o toglie dalla selezione multipla
     if (!h) return; const id = h.object.userData.id, cur = selIds();
     setMulti(cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]); clearHover(); changed(); openInsp(); return;
   }
