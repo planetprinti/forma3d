@@ -541,6 +541,14 @@ function meshRegions(g) {
   const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); };
   const cosT = Math.cos(16 * D2R), dotT = (a, b) => nrm[3 * a] * nrm[3 * b] + nrm[3 * a + 1] * nrm[3 * b + 1] + nrm[3 * a + 2] * nrm[3 * b + 2];
   for (const E of edges.values()) { const L = E.t; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const a = L[i], b = L[j]; if (!sl[a] && !sl[b] && dotT(a, b) > cosT) join(a, b); } }
+  /* triangoli veri separati solo da file di triangoli ad ago (restano lungo i tagli delle booleane): se le normali sono simili
+     sono la stessa faccia, altrimenti l'ago disegnerebbe una riga in mezzo a una superficie curva */
+  const sp = new Int32Array(T); for (let i = 0; i < T; i++) sp[i] = i;
+  const sfind = i => { while (sp[i] !== i) { sp[i] = sp[sp[i]]; i = sp[i]; } return i; };
+  for (const E of edges.values()) { const L = E.t; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) if (sl[L[i]] && sl[L[j]]) { const a = sfind(L[i]), b = sfind(L[j]); if (a !== b) sp[Math.max(a, b)] = Math.min(a, b); } }
+  const near = new Map();
+  for (const E of edges.values()) for (const s of E.t) { if (!sl[s]) continue; const c = sfind(s); for (const x of E.t) if (!sl[x]) { let a = near.get(c); if (!a) near.set(c, a = []); if (a.length < 300 && !a.includes(x)) a.push(x); } }
+  for (const a of near.values()) for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) if (dotT(a[i], a[j]) > cosT) join(a[i], a[j]);
   /* triangoli sottili: alla faccia del vicino col lato in comune più lungo (anche a catena) */
   const done = new Uint8Array(T); for (let t = 0; t < T; t++) if (!sl[t]) done[t] = 1;
   for (let pass = 0, left = true; pass < 8 && left; pass++) { left = false; const best = new Map();
@@ -1417,6 +1425,12 @@ function renderInspector() {
   ${skListHtml(S.sketches.filter(x => x.host === n.id))}
   <h4>Dividi in due</h4>
   <div class="row"><button class="btn sm" data-act="split">Scegli dove tagliare…</button></div>
+  <h4>Svuota</h4>
+  <div class="grid3">${numF('Pareti (mm)', 'sh.t', shellOpt().t, 0.5)}</div>
+  <div class="sub" style="margin:6px 0 2px">Faccia da lasciare aperta</div>
+  <div class="seg">${Object.entries({ none: 'Nessuna', top: 'Sopra', bot: 'Sotto', both: 'Sopra e sotto' }).map(([k, l]) => `<button class="${shellOpt().open === k ? 'on' : ''}" data-shopen="${k}">${l}</button>`).join('')}</div>
+  <div class="row" style="margin-top:6px"><button class="btn sm pri" data-act="shell" title="Toglie l'interno lasciando pareti dello spessore scelto">Svuota</button></div>
+  <p class="hint">«Sopra» toglie anche la faccia in alto (una scatola senza coperchio), «Sotto» quella in basso. Si annulla con Ctrl+Z.</p>
   <h4>Serie lineare</h4>
   <div class="grid3">${numF('Copie totali', 'arr.n', store.get('f3arrN', 3), 1)}${numF('Passo X', 'arr.x', store.get('f3arrX', 20))}${numF('Passo Y', 'arr.y', store.get('f3arrY', 0))}</div>
   <div class="row" style="margin-top:6px"><button class="btn sm" data-act="arr-lin">Crea serie lineare</button></div>
@@ -1597,6 +1611,114 @@ function bakePiece(ms, geo0) {   // un pezzo con fori/intersezioni → un solo c
   n.src = structuredClone(ms); n.srcM = matOf(n).toArray().map(r4);   // ricetta: i corpi d'origine e dove stava il pezzo (per ricostruirlo dallo schizzo)
   if (ms.length === 1 && ms[0].g) n.g = ms[0].g;
   S.nodes.splice(S.nodes.indexOf(ms[0]), 1, n); S.nodes = S.nodes.filter(x => !ms.includes(x)); return [n];
+}
+/* ---------- Svuota: toglie l'interno lasciando pareti di spessore t. open = none|top|bot|both (faccia in alto / in basso, Z del mondo).
+   Interno esatto per i corpi semplici (offset 2D della sezione con Manifold CrossSection): box, prism, extrude, cylinder, tube
+   a sezione costante (raccordi verticali compresi) e torniti senza raccordi (cono, sfera, toro). Per il resto (STL, pezzi forati o uniti,
+   raccordi sui tappi, deformazioni) interno approssimato: levelSet della distanza dalla superficie (three-mesh-bvh), poi ∩ oggetto. ---------- */
+const SHELL_OPEN = { none: 'Chiuso', top: 'Aperto sopra', bot: 'Aperto sotto', both: 'Sopra e sotto' };
+const shellOpt = () => ({ t: Math.max(0.2, +store.get('f3shT', 2) || 2), open: SHELL_OPEN[store.get('f3shO', 'top')] ? store.get('f3shO', 'top') : 'top' });
+function shellExact(n, t, own, open = 'none') {   // interno nel riferimento locale del corpo: { I, opened } (opened = aperture già fatte); null se serve l'approssimazione
+  if (n.tap || wallOk(n.wall) || n.isx) return null;
+  const D = describeRaw(n), mods = Object.keys(n.mods || {});
+  if (['box', 'prism', 'extrude', 'cylinder', 'tube'].includes(n.type)) {
+    if (mods.some(k => !/^v\d+$/.test(k))) return null;   // raccordi sui tappi: la sezione non è costante
+    const M = toMF(geoOf(n).g, own), bb = M.boundingBox(), z0 = bb.min[2], z1 = bb.max[2];
+    const cs = M.slice((z0 + z1) / 2); own.push(cs); const ci = cs.offset(-t, 'Miter', 4); own.push(ci);
+    if (ci.area() < 0.01 || z1 - z0 <= 2 * t + 0.01) throw new Error('pareti troppo spesse per questo oggetto');
+    /* asse del corpo verticale (anche capovolto): l'apertura è solo un'estrusione più lunga, senza booleane in più */
+    const wz = V3(0, 0, 1).applyQuaternion(quatOf(n)).z, up = wz > 0.9999, dn = wz < -0.9999, T = open === 'top' || open === 'both', B = open === 'bot' || open === 'both';
+    const oTop = (up && T) || (dn && B), oBot = (up && B) || (dn && T), lo = z0 + (oBot ? -1 : t), hi = z1 + (oTop ? 1 : -t);
+    const e = ci.extrude(hi - lo); own.push(e); const I = e.translate([0, 0, lo]); own.push(I); return { I, opened: up || dn };
+  }
+  if (D.k === 'lathe' && !mods.length) {
+    const P = D.prof.map(p => [p[0], p[1]]); if (polyArea(P) < 0) P.reverse();
+    const Q = P.map(p => [-p[0], p[1]]).reverse();   // metà specchiata: l'asse non è una parete
+    const cs = new MF.CrossSection([P, Q], 'NonZero'); own.push(cs); const ci = cs.offset(-t, 'Miter', 4); own.push(ci);
+    if (ci.area() < 0.01) throw new Error('pareti troppo spesse per questo oggetto');
+    const I = ci.revolve(D.seg || 64); own.push(I); return { I };
+  }
+  if (n.type === 'sphere' && !mods.length && n.p.r - t > 0.05) { const I = MF.Manifold.sphere(n.p.r - t, 96); own.push(I); return { I }; }
+  if (n.type === 'torus' && !mods.length && n.p.r - t > 0.05) { const c = MF.CrossSection.circle(n.p.r - t, 48); own.push(c); const c2 = c.translate([n.p.R, 0]); own.push(c2); const I = c2.revolve(96); own.push(I); return { I }; }
+  return null;
+}
+/* foro allargato di t (nel mondo): ogni punto a meno di t dal foro è fuori dall'interno, così attorno al foro resta una parete.
+   I raccordi del foro si ignorano (l'allargamento è un po' più grande: la parete non è mai più sottile di t). */
+function shellGrow(h, t, own) {
+  if (h.tap || wallOk(h.wall)) return null;
+  const D = describeRaw(h), W = matOf(h).elements; let G = null;
+  if (['box', 'prism', 'extrude', 'cylinder', 'tube'].includes(h.type)) {
+    const M = toMF(geoOf(h).g, own), bb = M.boundingBox(), z0 = bb.min[2], z1 = bb.max[2];
+    const cs = M.slice((z0 + z1) / 2); own.push(cs); const co = cs.offset(t, 'Miter', 2); own.push(co);
+    const e = co.extrude(z1 - z0 + 2 * t); own.push(e); G = e.translate([0, 0, z0 - t]); own.push(G);
+  } else if (D.k === 'lathe') {
+    const P = D.prof.map(p => [p[0], p[1]]); if (polyArea(P) < 0) P.reverse(); const Q = P.map(p => [-p[0], p[1]]).reverse();
+    const cs = new MF.CrossSection([P, Q], 'NonZero'); own.push(cs); const co = cs.offset(t, 'Miter', 2); own.push(co); G = co.revolve(D.seg || 64); own.push(G);
+  } else if (h.type === 'sphere') { G = MF.Manifold.sphere(h.p.r + t, 96); own.push(G); }
+  else if (h.type === 'torus') { const c = MF.CrossSection.circle(h.p.r + t, 48); own.push(c); const c2 = c.translate([h.p.R, 0]); own.push(c2); G = c2.revolve(96); own.push(G); }
+  else if (h.type === 'mesh' && h.src) { const r = recipeOf(h); if (!r || r.hs.length || r.sol.length !== 1) return null; return shellGrow(r.sol[0], t, own); }
+  if (!G) return null; const Gw = G.transform(W); own.push(Gw); return Gw;
+}
+/* ricetta di un oggetto forato (bakePiece): i corpi d'origine portati dove sta ora il pezzo */
+function recipeOf(n) {
+  if (!n.src?.length) return null;
+  const D = matOf(n).multiply(new THREE.Matrix4().fromArray(n.srcM || matOf(n).toArray()).invert()), src = structuredClone(n.src);
+  src.forEach(x => setFromMatrix(x, D.clone().multiply(matOf(x))));
+  if (src.some(x => x.type === 'mesh' && !meshStore[x.mid])) return null;
+  return { sol: src.filter(x => !x.hole && !x.isx && !x.hid), hs: src.filter(x => x.hole), isx: src.some(x => x.isx) };
+}
+/* interno esatto nel mondo di un corpo con i fori che lo tagliano: interno(corpo) − fori allargati di t. Per un oggetto forato
+   si usa la ricetta (anche più livelli), ma solo se la ricetta dà ancora la stessa forma (una faccia spostata dopo la fusione la cambia). */
+function shellInner(n, hs, t, own, open) {   // { I: interno del corpo nel mondo (senza fori), opened, G: fori allargati da togliere dopo le aperture }
+  let R;
+  if (n.type === 'mesh' && n.src) {
+    const r = recipeOf(n); if (!r || r.isx || r.sol.length !== 1) return null;
+    const vNow = toMF(bakedGeo(n), own).volume(), g = mfBool(r.sol.map(bakedGeo), r.hs.map(bakedGeo)); if (!g) return null;
+    const vR = toMF(g, own).volume(); if (Math.abs(vNow - vR) > 0.003 * Math.max(1, vNow)) return null;
+    R = shellInner(r.sol[0], r.hs, t, own, open); if (!R) return null;
+  } else { const L = shellExact(n, t, own, open); if (!L) return null; const I = L.I.transform(matOf(n).elements); own.push(I); R = { I, opened: !!L.opened, G: [] }; }
+  for (const h of hs) { const G = shellGrow(h, t, own); if (!G) return null; R.G.push(G); }
+  return R;
+}
+async function shellApprox(M, gw, t, own) {   // interno = punti dell'oggetto a più di t dalla superficie
+  const { MeshBVH } = await import('three-mesh-bvh');
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', (gw.index ? gw.toNonIndexed() : gw).attributes.position.clone());
+  const bvh = new MeshBVH(g), bb = M.boundingBox(), sz = [0, 1, 2].map(i => bb.max[i] - bb.min[i]);
+  const edge = Math.max(t / 2, Math.cbrt(sz[0] * sz[1] * sz[2] / 1.2e6)), P = new THREE.Vector3(), hit = {}, cap = 2 * t;
+  const sdf = p => { P.set(p[0] ?? p.x, p[1] ?? p.y, p[2] ?? p.z); const r = bvh.closestPointToPoint(P, hit, 0, cap); return (r ? Math.min(r.distance, cap) : cap) - t; };
+  const L = MF.Manifold.levelSet(sdf, { min: bb.min.map(v => v - edge), max: bb.max.map(v => v + edge) }, edge, 0, edge / 20); own.push(L);
+  const I = M.intersect(L); own.push(I); return { I, edge };
+}
+async function shellSel() {
+  const n = node(S.sel); if (!n || n.hole || n.cut) { toast('Scegli l\'oggetto da svuotare'); return; }
+  if (!MF) { toast('Il motore delle booleane si sta ancora caricando: riprova tra un attimo'); return; }
+  const { t, open } = shellOpt(), k = n.g || n.id, mem = groupOf(n).filter(x => !x.hole && !x.cut && !x.hid), hs = partHoles(k, mem, S.nodes.filter(x => x.hole));
+  toast('Svuoto «' + n.name + '»…', 1500); await new Promise(r => setTimeout(r, 40));
+  const own = []; let geo, approx = false;
+  try {
+    const single = mem.length === 1 && !hs.length;
+    const gw = single ? bakedGeo(mem[0]) : mfBool(mem.filter(x => !x.isx).map(bakedGeo), hs.map(bakedGeo), (() => { const s = new Map(); mem.filter(x => x.isx).forEach(x => { if (!s.has(x.isx)) s.set(x.isx, []); s.get(x.isx).push(bakedGeo(x)); }); return [...s.values()]; })());
+    if (!gw) throw new Error('l\'oggetto non è un solido chiuso');
+    const M = toMF(gw, own), bb = M.boundingBox(); let I, eps = 0.002, G = [], opened = false;
+    const IE = mem.length === 1 && !mem[0].isx ? shellInner(mem[0], hs, t, own, open) : null;
+    if (IE) ({ I, G, opened } = IE);
+    else { approx = true; const r = await shellApprox(M, gw, t, own); I = r.I; eps = Math.max(0.01, 0.35 * r.edge); }
+    if (I.isEmpty() || I.volume() < 1e-3) throw new Error('pareti troppo spesse per questo oggetto');
+    const ib = I.boundingBox(), parts = [I];
+    const col = (h, z0, z1) => { const cs = I.slice(h); own.push(cs); if (cs.area() < 0.05) throw new Error('la faccia ' + (z1 > h ? 'superiore' : 'inferiore') + ' non ha spazio per un\'apertura'); const e = cs.extrude(z1 - z0); own.push(e); const c = e.translate([0, 0, z0]); own.push(c); parts.push(c); };
+    if (!opened && (open === 'top' || open === 'both')) { const h = ib.max[2] - eps; col(h, h, bb.max[2] + 1); }
+    if (!opened && (open === 'bot' || open === 'both')) { const h = ib.min[2] + eps; col(h, bb.min[2] - 1, h); }
+    let C = parts.length > 1 ? MF.Manifold.union(parts) : I; if (C !== I) own.push(C);
+    /* i fori allargati si tolgono dopo le aperture: niente superfici coincidenti (lascerebbero triangoli ad ago e righe) */
+    if (G.length) { const Gu = G.length > 1 ? MF.Manifold.union(G) : G[0]; if (Gu !== G[0]) own.push(Gu); C = C.subtract(Gu); own.push(C); }
+    let R = M.subtract(C); own.push(R); R = R.setTolerance(0.01); own.push(R);
+    if (R.isEmpty() || R.volume() < 1e-3) throw new Error('non resta niente dell\'oggetto');
+    geo = fromMF(R);
+  } catch (e) { console.warn(e); toast('Non riesco a svuotarlo: ' + (e?.message || e), 5000); return; }
+  finally { own.forEach(m => { try { m.delete(); } catch { } }); }
+  const ms = [...mem, ...hs.filter(h => h.g === k)], base = (mem.find(x => !x.isx) || mem[0]).name.replace(/ svuotato$/, '');
+  commit(() => { const [nn] = bakePiece(ms, geo); nn.name = base + ' svuotato'; S.sel = nn.id; S.face = null; S.fsel = []; S.msel = []; });
+  toast(`Svuotato: pareti di ${fmt(t)} mm, ${SHELL_OPEN[open].toLowerCase()}${approx ? ' (interno approssimato: oggetto complesso)' : ''}`, 4000);
 }
 const BOOL = { union: 'Unisci', isect: 'Interseca', cut: 'Taglia' };
 function boolOp(kind, tk) {
@@ -2139,6 +2261,7 @@ $('#insp').addEventListener('change', e => {
   }
   if (k === 'split.at') { store.set('f3sat', parseFloat(t.value) || 0); return; }
   if (k === 'split.gap') { store.set('f3sgap', Math.max(0, parseFloat(t.value) || 0)); return; }
+  if (k === 'sh.t') { store.set('f3shT', Math.max(0.2, parseFloat(t.value) || 2)); return; }
   if (k.startsWith('arr.')) { store.set({ n: 'f3arrN', x: 'f3arrX', y: 'f3arrY' }[k[4]], parseFloat(t.value) || 0); return; }
   if (k.startsWith('cir.')) { store.set({ n: 'f3cirN', r: 'f3cirR', a: 'f3cirA' }[k[4]], parseFloat(t.value) || 0); return; }
   if (k === 'step') { setStep(parseFloat(t.value)); return; }
@@ -2229,10 +2352,12 @@ $('#insp').addEventListener('click', e => {
     if (isMultiFace()) { const fl = faceList(); commit(() => fl.forEach(f => { if (faceIds(f.n).includes(f.fid)) pushPull(f.n, f.fid, v); })); return; }
     commit(() => { pushPull(n, S.face, v); if (!faceIds(n).includes(S.face) && S.face !== 'sides') S.face = null; }); return;
   }
+  if (t.dataset.shopen) { store.set('f3shO', t.dataset.shopen); renderInspector(); return; }
   const a = t.dataset.act; if (!a) return;
   if (a === 'desel') { clearSel(); changed(); }
   else if (a === 'fix') fixImperfections();
   else if (a === 'split') splitSel();
+  else if (a === 'shell') shellSel();
   else if (a === 'loft') startLoft();
   else if (a === 'hide') hideSel();
   else if (a === 'showall') showAll();
@@ -3707,6 +3832,7 @@ function openCtx(e) {
       if (!many) add('Sposta su un\'altra faccia…', () => insAct('mate'));
       add('Appoggia sul piano', layOnBed);
       if (!many) add('Dividi…', splitSel);
+      if (!many) add('Svuota (' + SHELL_OPEN[shellOpt().open].toLowerCase() + ', ' + fmt(shellOpt().t) + ' mm)', shellSel);
       items.push('-');
       if (!many) add('Aggiungi al pezzo…', () => insAct('join'));
       if (ns.some(x => x.g)) add('Separa dal pezzo', unjoinSel);
@@ -3996,7 +4122,7 @@ const ACTIONS = [
   ['Sposta la selezione (o il punto dello schizzo)', [['n-l', 'Sinistra', () => nudge('l')], ['n-r', 'Destra', () => nudge('r')], ['n-u', 'Avanti (su nella vista)', () => nudge('u')], ['n-d', 'Indietro (giù nella vista)', () => nudge('d')],
     ['n-zu', 'Su in Z', () => nudge('zu')], ['n-zd', 'Giù in Z', () => nudge('zd')], ['step+', 'Passo frecce ×10', () => setStep(S.step * 10, true)], ['step-', 'Passo frecce ÷10', () => setStep(S.step / 10, true)]]],
   ['Modifica', [['undo', 'Annulla', () => $('#bUndo').click()], ['redo', 'Ripeti', () => $('#bRedo').click()], ['dup', 'Duplica', duplicateSel], ['del', 'Elimina', deleteSel],
-    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['loft', 'Loft tra profili', () => startLoft()], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
+    ['all', 'Seleziona tutto', selectAll], ['hole', 'Foro sì/no', toggleHoleSel], ['bed', 'Porta sul piano', layOnBed], ['split', 'Dividi', splitSel], ['loft', 'Loft tra profili', () => startLoft()], ['shell', 'Svuota oggetto', () => shellSel()], ['separate', 'Separa (pezzo composto o STL)', separateSel], ['al-x', 'Allinea al centro in X', () => alignSel(0, 1)], ['al-y', 'Allinea al centro in Y', () => alignSel(1, 1)], ['al-z', 'Allinea in basso (Z)', () => alignSel(2, 0)], ['fix', 'Correggi imperfezioni', fixImperfections],
     ['edgeKind', 'Raccordo ↔ smusso (spigoli)', toggleEdgeKind], ['xray', 'Trasparenza (raggi X)', toggleXray], ['dims', 'Quote (misure cliccabili)', toggleDims], ['b-union', 'Booleana: unisci', () => boolOp('union')], ['b-isect', 'Booleana: interseca', () => boolOp('isect')], ['b-cut', 'Booleana: taglia (il primo scelto viene tagliato)', () => boolOp('cut')], ['bool', 'Menu booleane', openBoolPop], ['wall', 'Modifica pareti', openWall]]],
   ['Vista', [['fit', 'Inquadra tutto', () => setView('fit')], ['v-iso', 'Isometrica', () => setView('iso')], ['v-top', 'Dall\'alto', () => setView('top')], ['v-front', 'Frontale', () => setView('front')], ['v-right', 'Destra', () => setView('right')]]],
   ['Aggiungi', [['a-box', 'Parallelepipedo', ADD('box')], ['a-cylinder', 'Cilindro', ADD('cylinder')], ['a-tube', 'Tubo', ADD('tube')], ['a-sphere', 'Sfera', ADD('sphere')], ['a-cone', 'Cono', ADD('cone')], ['a-prism', 'Prisma', ADD('prism')], ['a-wedge', 'Cuneo', ADD('wedge')], ['a-torus', 'Toro', ADD('torus')]]],
